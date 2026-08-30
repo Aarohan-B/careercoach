@@ -1,14 +1,18 @@
 import { chatComplete } from "@/lib/hf";
 
 export async function POST(request: Request) {
-  const { occupation } = await request.json();
+  const { occupation, mode } = await request.json();
 
   if (!occupation || typeof occupation !== "string" || !occupation.trim()) {
     return Response.json({ error: "Occupation is required." }, { status: 400 });
   }
 
   try {
-    const prompt = `You are a professional hiring manager conducting a technical job interview for a candidate applying for the position of: '${occupation}'. Ask the very first interview question. Keep it concise.
+    const prompt = `You are a professional hiring manager conducting a technical job interview for a candidate applying for the position of: '${occupation}'. Ask the very first interview question. Keep it concise.${
+      mode === "fast"
+        ? " This is a rapid-fire round — keep the question under 20 words so it can be read in a few seconds."
+        : ""
+    }
 
 Respond with only the question text itself — no preamble, labels, or commentary.`;
     const question = await chatComplete(prompt, 200);

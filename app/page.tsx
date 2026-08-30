@@ -1,8 +1,14 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { AnswerFeedback } from "@/lib/feedback";
 
-type Turn = { question: string; answer: string; wpm: number };
+type Turn = {
+  question: string;
+  answer: string;
+  wpm: number;
+  feedback?: AnswerFeedback;
+};
 type Report = {
   grade: string;
   contentAssessment: string;
@@ -11,30 +17,80 @@ type Report = {
   improvements: string[];
 };
 type Stage = "setup" | "interview" | "complete";
+type Mode = "basic" | "detailed" | "fast";
 
 const TOTAL_QUESTIONS = 5;
 const WPM_SCALE_MAX = 220;
 const IDEAL_WPM_MIN = 130;
 const IDEAL_WPM_MAX = 160;
+const READ_SECONDS = 5;
+const FAST_ANSWER_LIMIT = 60;
+
+const GRADE_SCALE = [
+  "F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+",
+];
+
+const MODES: {
+  id: Mode;
+  name: string;
+  tagline: string;
+  meta: string;
+  description: string;
+}[] = [
+  {
+    id: "basic",
+    name: "Basic",
+    tagline: "Take your time",
+    meta: "Untimed · manual submit",
+    description:
+      "Record at your own pace. Stop whenever you like and re-record as many times as you want before submitting. Feedback arrives once at the end.",
+  },
+  {
+    id: "detailed",
+    name: "Detailed",
+    tagline: "Coaching every turn",
+    meta: "Notes after every answer",
+    description:
+      "Everything in Basic, plus instant coaching after each answer — filler words, rambling, and how well you hit the STAR structure — so you can fix it on the next question.",
+  },
+  {
+    id: "fast",
+    name: "Fast-paced",
+    tagline: "Think on your feet",
+    meta: `${READ_SECONDS}s read · ${FAST_ANSWER_LIMIT}s cap · auto-submit`,
+    description: `${READ_SECONDS} seconds to read the question, then recording starts on its own. Answers cap at ${FAST_ANSWER_LIMIT}s and submit the moment you stop — no re-records, no overthinking.`,
+  },
+];
+
+const pad = (n: number) => String(n).padStart(2, "0");
 
 export default function Home() {
   const [stage, setStage] = useState<Stage>("setup");
+  const [mode, setMode] = useState<Mode>("basic");
   const [occupation, setOccupation] = useState("");
   const [qCount, setQCount] = useState(0);
   const [currentQuestion, setCurrentQuestion] = useState("");
   const [history, setHistory] = useState<Turn[]>([]);
   const [report, setReport] = useState<Report | null>(null);
-  const [lastTurn, setLastTurn] = useState<Turn | null>(null);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [countdown, setCountdown] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const autoSubmitRef = useRef(false);
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const recordStartRef = useRef(0);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordedDuration, setRecordedDuration] = useState(0);
+
+  const lastTurn = history.length > 0 ? history[history.length - 1] : null;
 
   async function handleStart() {
     if (!occupation.trim()) return;
@@ -44,13 +100,14 @@ export default function Home() {
       const res = await fetch("/api/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ occupation }),
+        body: JSON.stringify({ occupation, mode }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to start interview.");
       setCurrentQuestion(data.question);
       setQCount(1);
       setStage("interview");
+      if (mode === "fast") setCountdown(READ_SECONDS);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -59,11 +116,22 @@ export default function Home() {
   }
 
   async function startRecording() {
+    if (isRecording) return;
     setError("");
+    setCountdown(0);
+    setElapsed(0);
     setRecordedBlob(null);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
+
+      const audioCtx = new AudioContext();
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      audioCtx.createMediaStreamSource(stream).connect(analyser);
+      audioCtxRef.current = audioCtx;
+      analyserRef.current = analyser;
+
       chunksRef.current = [];
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -75,6 +143,9 @@ export default function Home() {
         setRecordedBlob(blob);
         setRecordedDuration((Date.now() - recordStartRef.current) / 1000);
         stream.getTracks().forEach((track) => track.stop());
+        analyserRef.current = null;
+        audioCtxRef.current?.close();
+        audioCtxRef.current = null;
       };
       recordStartRef.current = Date.now();
       recorder.start();
@@ -88,10 +159,11 @@ export default function Home() {
   function stopRecording() {
     mediaRecorderRef.current?.stop();
     setIsRecording(false);
+    if (mode === "fast") autoSubmitRef.current = true;
   }
 
-  async function handleSubmitAnswer() {
-    if (!recordedBlob) {
+  async function handleSubmitAnswer(blob: Blob | null = recordedBlob) {
+    if (!blob) {
       setError("Please record an answer before submitting.");
       return;
     }
@@ -99,12 +171,13 @@ export default function Home() {
     setIsBusy(true);
     try {
       const formData = new FormData();
-      formData.append("audio", recordedBlob, "answer.webm");
+      formData.append("audio", blob, "answer.webm");
       formData.append("occupation", occupation);
       formData.append("qCount", String(qCount));
       formData.append("currentQuestion", currentQuestion);
       formData.append("history", JSON.stringify(history));
       formData.append("durationSec", String(recordedDuration));
+      formData.append("mode", mode);
 
       const res = await fetch("/api/respond", { method: "POST", body: formData });
       const data = await res.json();
@@ -117,13 +190,9 @@ export default function Home() {
         setReport(data.report);
         setStage("complete");
       } else {
-        setLastTurn({
-          question: currentQuestion,
-          answer: data.transcript,
-          wpm: data.wpm,
-        });
         setCurrentQuestion(data.nextQuestion);
         setQCount(data.nextQCount);
+        if (mode === "fast") setCountdown(READ_SECONDS);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -139,243 +208,616 @@ export default function Home() {
     setCurrentQuestion("");
     setHistory([]);
     setReport(null);
-    setLastTurn(null);
     setRecordedBlob(null);
+    setCountdown(0);
+    setElapsed(0);
+    autoSubmitRef.current = false;
     setError("");
   }
+
+  const startRecordingRef = useRef(startRecording);
+  useEffect(() => {
+    startRecordingRef.current = startRecording;
+  });
+
+  // Fast mode: tick down the reading window, then start recording for them.
+  useEffect(() => {
+    if (mode !== "fast" || stage !== "interview" || countdown <= 0) return;
+    const id = setTimeout(() => {
+      if (countdown === 1) startRecordingRef.current();
+      setCountdown(countdown - 1);
+    }, 1000);
+    return () => clearTimeout(id);
+  }, [mode, stage, countdown]);
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const id = setInterval(() => {
+      const seconds = (Date.now() - recordStartRef.current) / 1000;
+      setElapsed(seconds);
+      if (mode === "fast" && seconds >= FAST_ANSWER_LIMIT) {
+        mediaRecorderRef.current?.stop();
+        setIsRecording(false);
+        autoSubmitRef.current = true;
+      }
+    }, 200);
+    return () => clearInterval(id);
+  }, [isRecording, mode]);
+
+  useEffect(() => {
+    if (!recordedBlob || !autoSubmitRef.current) return;
+    autoSubmitRef.current = false;
+    handleSubmitAnswer(recordedBlob);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordedBlob]);
+
+  // Live level meter drawn straight to canvas so it never re-renders React.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const analyser = analyserRef.current;
+    if (!isRecording || !canvas || !analyser) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    let raf = 0;
+
+    const draw = () => {
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      analyser.getByteFrequencyData(bins);
+
+      const bars = 40;
+      const gap = 3;
+      const barW = (w - gap * (bars - 1)) / bars;
+      for (let i = 0; i < bars; i++) {
+        const level = bins[Math.floor((i / bars) * bins.length)] / 255;
+        const barH = Math.max(3, level * h);
+        ctx.fillStyle = "#191a23";
+        ctx.globalAlpha = 0.25 + level * 0.75;
+        ctx.beginPath();
+        ctx.roundRect(i * (barW + gap), (h - barH) / 2, barW, barH, barW / 2);
+        ctx.fill();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [isRecording]);
 
   const avgWpm =
     history.length > 0
       ? Math.round(history.reduce((sum, t) => sum + t.wpm, 0) / history.length)
       : 0;
 
+  const modeLocked = stage === "interview";
+  const activeMode = MODES.find((m) => m.id === mode)!;
+
+  function handleSelectMode(next: Mode) {
+    if (modeLocked) return;
+    setMode(next);
+    if (stage === "complete") handleRestart();
+  }
+
+  const gradeIndex = report ? GRADE_SCALE.indexOf(report.grade) : -1;
+  const gradePct =
+    gradeIndex >= 0 ? ((gradeIndex + 1) / GRADE_SCALE.length) * 100 : 65;
+
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-4 py-12">
-      <div
-        className="animate-gradient-bg pointer-events-none absolute inset-0"
-        style={{
-          backgroundImage:
-            "linear-gradient(120deg, #1e1b4b, #6d28d9, #0e7490, #312e81)",
-        }}
-      />
-      <div className="pointer-events-none absolute inset-0 bg-black/30" />
-
-      <main className="relative z-10 w-full max-w-xl rounded-3xl border border-white/15 bg-white/10 p-8 shadow-2xl shadow-black/40 backdrop-blur-2xl sm:p-10">
-        <div className="mb-8">
-          <h1 className="bg-gradient-to-r from-violet-300 via-fuchsia-200 to-cyan-300 bg-clip-text text-3xl font-extrabold tracking-tight text-transparent">
-            Career Coach
-          </h1>
-          <p className="mt-1 text-xs font-medium uppercase tracking-[0.2em] text-white/50">
-            AI Interview Simulator
-          </p>
-        </div>
-
-        {error && (
-          <p className="mb-5 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-2.5 text-sm text-red-200">
-            {error}
-          </p>
-        )}
-
-        {stage === "setup" && (
-          <div className="flex flex-col gap-4">
-            <p className="text-white/70">
-              Select your target occupation to begin a 5-question mock interview.
-            </p>
-            <input
-              className="rounded-2xl border border-white/20 bg-white/5 px-5 py-3 text-white placeholder-white/40 outline-none backdrop-blur focus:border-fuchsia-300/60 focus:ring-2 focus:ring-fuchsia-400/30"
-              placeholder="e.g. Software Engineer, Product Manager, Data Scientist"
-              value={occupation}
-              onChange={(e) => setOccupation(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleStart()}
-            />
-            <button
-              onClick={handleStart}
-              disabled={isBusy || !occupation.trim()}
-              className="rounded-2xl bg-gradient-to-r from-violet-500 via-fuchsia-500 to-cyan-500 px-5 py-3 font-semibold text-white shadow-lg shadow-fuchsia-950/40 transition-transform hover:scale-[1.02] disabled:opacity-40 disabled:hover:scale-100"
-            >
-              {isBusy ? "Starting…" : "Start Interview"}
-            </button>
-          </div>
-        )}
-
-        {stage === "interview" && (
-          <div className="flex flex-col gap-5">
+    <div className="flex min-h-screen flex-col bg-white p-4 sm:p-6">
+      <div className="flex w-full flex-1 flex-col gap-5 lg:flex-row lg:gap-6">
+        <aside className="w-full shrink-0 lg:w-[300px]">
+          <div className="mb-8 flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink text-[13px] font-bold text-lime">
+              CC
+            </div>
             <div>
-              <div className="mb-2 flex gap-1.5">
-                {Array.from({ length: TOTAL_QUESTIONS }).map((_, i) => (
-                  <div
-                    key={i}
-                    className={`h-1.5 flex-1 rounded-full ${
-                      i < qCount - 1
-                        ? "bg-gradient-to-r from-violet-400 to-cyan-400"
-                        : i === qCount - 1
-                          ? "bg-white/60"
-                          : "bg-white/15"
-                    }`}
-                  />
-                ))}
-              </div>
-              <p className="text-xs font-semibold uppercase tracking-widest text-white/40">
-                Question {qCount} of {TOTAL_QUESTIONS}
-              </p>
+              <p className="text-[17px] font-bold tracking-tight">Career Coach</p>
+              <p className="label">Interview Simulator</p>
             </div>
+          </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-5">
-              <p className="text-lg leading-relaxed text-white">{currentQuestion}</p>
-            </div>
-
-            {lastTurn && (
-              <div className="rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white/60">
-                <p className="mb-1">
-                  <span className="font-medium text-white/80">Previous answer:</span>{" "}
-                  &ldquo;{lastTurn.answer}&rdquo;
-                </p>
-                <p>
-                  <span className="font-medium text-white/80">Pacing:</span>{" "}
-                  {lastTurn.wpm} WPM
-                </p>
-              </div>
-            )}
-
-            <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/15 bg-white/5 py-6">
-              <div className="relative flex h-20 w-20 items-center justify-center">
-                {isRecording && (
-                  <>
-                    <span className="pulse-ring absolute inset-0 rounded-full bg-fuchsia-500/40" />
-                    <span
-                      className="pulse-ring absolute inset-0 rounded-full bg-fuchsia-500/40"
-                      style={{ animationDelay: "0.9s" }}
-                    />
-                  </>
-                )}
+          <p className="label mb-3 px-1">Select mode</p>
+          <div className="flex flex-col gap-4">
+            {MODES.map((m, i) => {
+              const selected = m.id === mode;
+              return (
                 <button
-                  onClick={isRecording ? stopRecording : startRecording}
-                  className={`relative z-10 flex h-16 w-16 items-center justify-center rounded-full text-xl text-white shadow-lg transition-transform hover:scale-105 ${
-                    isRecording
-                      ? "bg-gradient-to-br from-red-500 to-pink-600"
-                      : "bg-gradient-to-br from-violet-500 to-cyan-500"
+                  key={m.id}
+                  onClick={() => handleSelectMode(m.id)}
+                  disabled={modeLocked && !selected}
+                  aria-pressed={selected}
+                  aria-label={`${m.name} mode — ${m.tagline}. ${m.meta}`}
+                  className={`card p-4 text-left transition-all duration-200 ${
+                    selected ? "card-lime" : "hover:bg-grey"
+                  } ${
+                    modeLocked && !selected
+                      ? "cursor-not-allowed opacity-35"
+                      : "cursor-pointer"
                   }`}
                 >
-                  {isRecording ? "■" : "●"}
+                  <span className="flex items-center gap-3">
+                    <span
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-ink text-[12px] font-bold ${
+                        selected ? "bg-ink text-lime" : "bg-lime text-ink"
+                      }`}
+                    >
+                      {i + 1}
+                    </span>
+                    <span className="flex flex-col">
+                      <span className="text-[15px] font-bold">{m.name}</span>
+                      <span className="text-xs text-[var(--muted)]">
+                        {m.tagline}
+                      </span>
+                    </span>
+                  </span>
+
+                  <span
+                    className={`grid transition-[grid-template-rows,opacity] duration-300 ${
+                      selected
+                        ? "mt-3 grid-rows-[1fr] opacity-100"
+                        : "grid-rows-[0fr] opacity-0"
+                    }`}
+                  >
+                    <span className="overflow-hidden">
+                      <span className="block border-t border-ink/20 pt-3 text-[13px] leading-relaxed">
+                        {m.description}
+                      </span>
+                      <span className="mt-2.5 inline-block rounded-md bg-ink px-2 py-1 text-[10px] font-medium tracking-wider text-lime uppercase">
+                        {m.meta}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {modeLocked && (
+            <p className="label mt-4 px-1 leading-relaxed">
+              Locked until this session ends
+            </p>
+          )}
+        </aside>
+
+        <main className="card flex min-w-0 flex-1 flex-col p-7 sm:p-10">
+          <div className="mb-7 flex items-center justify-between gap-4 border-b border-ink/15 pb-5">
+            <p className="label">
+              {stage === "setup"
+                ? "New session"
+                : stage === "interview"
+                  ? `Session · ${occupation}`
+                  : "Session complete"}
+            </p>
+            <span className="rounded-full border border-ink bg-lime px-3.5 py-1.5 text-[11px] font-bold tracking-wider uppercase">
+              {activeMode.name}
+            </span>
+          </div>
+
+          {error && (
+            <p className="rise mb-6 rounded-2xl border border-ink bg-ink px-5 py-4 text-sm text-white">
+              {error}
+            </p>
+          )}
+
+          {stage === "setup" && (
+            <div className="rise my-auto flex max-w-4xl flex-col gap-8">
+              <div>
+                <h1 className="text-[34px] leading-[1.05] font-bold tracking-tight sm:text-[52px]">
+                  Who are you <span className="mark">interviewing</span> as?
+                </h1>
+                <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[var(--muted)]">
+                  Five questions from an AI hiring manager, scored on what you say
+                  and how you say it.
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-4 sm:flex-row">
+                <input
+                  className="w-full rounded-[14px] border border-ink bg-white px-5 py-4 text-[15px] placeholder-[var(--faint)] outline-none focus:bg-lime/20"
+                  placeholder="e.g. Software Engineer, Product Manager"
+                  value={occupation}
+                  onChange={(e) => setOccupation(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleStart()}
+                />
+                <button
+                  onClick={handleStart}
+                  disabled={isBusy || !occupation.trim()}
+                  className="btn btn-dark shrink-0 px-7 py-4 text-[15px] disabled:cursor-not-allowed"
+                >
+                  {isBusy ? "Preparing…" : "Start Interview"}
                 </button>
               </div>
-              <p className="text-xs font-medium text-white/50">
-                {isRecording
-                  ? "Recording… tap to stop"
-                  : recordedBlob
-                    ? `Recorded ${recordedDuration.toFixed(1)}s — tap to re-record`
-                    : "Tap to record your answer"}
-              </p>
-            </div>
 
-            <button
-              onClick={handleSubmitAnswer}
-              disabled={isBusy || !recordedBlob}
-              className="rounded-2xl bg-gradient-to-r from-violet-500 via-fuchsia-500 to-cyan-500 px-5 py-3 font-semibold text-white shadow-lg shadow-fuchsia-950/40 transition-transform hover:scale-[1.02] disabled:opacity-40 disabled:hover:scale-100"
-            >
-              {isBusy ? "Evaluating your answer…" : "Submit Answer"}
-            </button>
-          </div>
-        )}
-
-        {stage === "complete" && report && (
-          <div className="flex flex-col gap-5">
-            <div className="flex items-center gap-4">
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-cyan-500 text-xl font-extrabold text-white shadow-lg">
-                {report.grade}
+              <div className="grid grid-cols-3 gap-4">
+                {[
+                  ["05", "Questions"],
+                  ["AI", "Interviewer"],
+                  ["WPM", "Pace tracked"],
+                ].map(([big, small]) => (
+                  <div
+                    key={small}
+                    className="rounded-2xl border border-ink bg-grey px-4 py-4"
+                  >
+                    <p className="text-2xl font-bold">{big}</p>
+                    <p className="label mt-1">{small}</p>
+                  </div>
+                ))}
               </div>
+            </div>
+          )}
+
+          {stage === "interview" && (
+            <div className="flex flex-col gap-6">
               <div>
-                <h2 className="text-xl font-bold text-white">Interview Complete</h2>
-                <p className="text-sm text-white/50">
-                  Overall grade for the {occupation} interview
-                </p>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold uppercase tracking-widest text-white/40">
-                <span>Average Pacing</span>
-                <span className="text-white/70">{avgWpm} WPM</span>
-              </div>
-              <div className="relative h-2 rounded-full bg-white/10">
-                <div
-                  className="absolute inset-y-0 rounded-full bg-emerald-400/25"
-                  style={{
-                    left: `${(IDEAL_WPM_MIN / WPM_SCALE_MAX) * 100}%`,
-                    width: `${((IDEAL_WPM_MAX - IDEAL_WPM_MIN) / WPM_SCALE_MAX) * 100}%`,
-                  }}
-                />
-                <div
-                  className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-gradient-to-br from-violet-300 to-cyan-300 shadow"
-                  style={{
-                    left: `${Math.min(avgWpm, WPM_SCALE_MAX) / WPM_SCALE_MAX * 100}%`,
-                  }}
-                />
-              </div>
-              <div className="mt-1.5 flex justify-between text-[10px] text-white/30">
-                <span>0</span>
-                <span>Ideal {IDEAL_WPM_MIN}–{IDEAL_WPM_MAX}</span>
-                <span>{WPM_SCALE_MAX}</span>
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest text-cyan-300">
-                  Content
-                </h3>
-                <p className="text-sm leading-relaxed text-white/80">
-                  {report.contentAssessment}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest text-cyan-300">
-                  Delivery
-                </h3>
-                <p className="text-sm leading-relaxed text-white/80">
-                  {report.deliveryAssessment}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-2xl border border-emerald-400/20 bg-emerald-400/5 p-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest text-emerald-300">
-                  Strengths
-                </h3>
-                <ul className="space-y-1.5 text-sm text-white/80">
-                  {report.strengths.map((s, i) => (
-                    <li key={i} className="flex gap-2">
-                      <span className="text-emerald-300">+</span>
-                      {s}
-                    </li>
+                <div className="mb-3 flex gap-2">
+                  {Array.from({ length: TOTAL_QUESTIONS }).map((_, i) => (
+                    <div
+                      key={i}
+                      className={`h-2.5 flex-1 rounded-full border border-ink transition-all duration-500 ${
+                        i < qCount - 1
+                          ? "bg-ink"
+                          : i === qCount - 1
+                            ? "breathe bg-lime"
+                            : "bg-grey"
+                      }`}
+                    />
                   ))}
-                </ul>
+                </div>
+                <p className="label">
+                  Question {pad(qCount)} of {pad(TOTAL_QUESTIONS)}
+                </p>
               </div>
-              <div className="rounded-2xl border border-amber-400/20 bg-amber-400/5 p-4">
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest text-amber-300">
-                  Areas to Improve
-                </h3>
-                <ul className="space-y-1.5 text-sm text-white/80">
-                  {report.improvements.map((s, i) => (
-                    <li key={i} className="flex gap-2">
-                      <span className="text-amber-300">→</span>
-                      {s}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
 
-            <button
-              onClick={handleRestart}
-              className="self-start rounded-2xl border border-white/20 bg-white/5 px-5 py-2.5 font-medium text-white transition-colors hover:bg-white/10"
-            >
-              Start a New Interview
-            </button>
-          </div>
-        )}
-      </main>
+              <div
+                key={qCount}
+                className="rise rounded-[28px] border border-ink bg-ink p-7"
+              >
+                <p className="mb-3 text-[11px] font-bold tracking-wider text-lime uppercase">
+                  The interviewer asks
+                </p>
+                <p className="max-w-4xl text-xl leading-snug font-medium text-white sm:text-[30px]">
+                  {currentQuestion}
+                </p>
+              </div>
+
+              {mode === "detailed" && lastTurn?.feedback && (
+                <div className="rise rounded-[28px] border border-ink bg-lime p-6">
+                  <div className="mb-4 flex items-center justify-between">
+                    <p className="text-[11px] font-bold tracking-wider uppercase">
+                      Notes on answer {pad(qCount - 1)}
+                    </p>
+                    <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
+                      {lastTurn.wpm} WPM
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-4">
+                    <div>
+                      <p className="label mb-1.5 text-ink/60">Filler words</p>
+                      <p className="text-[15px]">
+                        {lastTurn.feedback.fillers.length > 0 ? (
+                          <>
+                            {lastTurn.feedback.fillers.map((f) => (
+                              <span
+                                key={f.word}
+                                className="mr-2 inline-block rounded-md border border-ink bg-white px-2 py-0.5 text-xs font-medium"
+                              >
+                                {f.word} ×{f.count}
+                              </span>
+                            ))}
+                            <span className="text-[var(--muted)]">
+                              {lastTurn.feedback.fillerRate}% of your words
+                            </span>
+                          </>
+                        ) : (
+                          "None detected. Clean delivery."
+                        )}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="label mb-1.5 text-ink/60">STAR structure</p>
+                      <p className="text-[15px] leading-relaxed">
+                        {lastTurn.feedback.starNote}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="label mb-1.5 text-ink/60">
+                        Focus &amp; concision
+                      </p>
+                      <p className="text-[15px] leading-relaxed">
+                        {lastTurn.feedback.ramblingNote}
+                      </p>
+                    </div>
+                    {lastTurn.feedback.tip && (
+                      <div className="rounded-2xl border border-ink bg-ink px-5 py-4">
+                        <p className="mb-1 text-[11px] font-bold tracking-wider text-lime uppercase">
+                          Try this next
+                        </p>
+                        <p className="text-[15px] leading-relaxed text-white">
+                          {lastTurn.feedback.tip}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {mode !== "detailed" && lastTurn && (
+                <div className="rounded-[28px] border border-ink bg-grey px-6 py-5">
+                  <div className="mb-2 flex items-center justify-between">
+                    <p className="label">Previous answer</p>
+                    <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
+                      {lastTurn.wpm} WPM
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed text-[var(--muted)]">
+                    &ldquo;{lastTurn.answer}&rdquo;
+                  </p>
+                </div>
+              )}
+
+              <div className="flex flex-col items-center gap-4 rounded-[28px] border border-dashed border-ink/40 px-6 py-8">
+                <div className="relative flex h-24 w-24 items-center justify-center">
+                  {isRecording && (
+                    <>
+                      <span className="pulse-ring absolute inset-2 rounded-full bg-lime" />
+                      <span
+                        className="pulse-ring absolute inset-2 rounded-full bg-lime"
+                        style={{ animationDelay: "0.9s" }}
+                      />
+                    </>
+                  )}
+                  <button
+                    onClick={isRecording ? stopRecording : startRecording}
+                    disabled={isBusy}
+                    aria-label={isRecording ? "Stop recording" : "Start recording"}
+                    className={`relative z-10 flex h-[72px] w-[72px] items-center justify-center rounded-full border border-ink transition-transform duration-150 hover:scale-105 disabled:opacity-30 ${
+                      isRecording ? "bg-lime" : "bg-ink"
+                    }`}
+                    style={{ boxShadow: "0 4px 0 0 #191a23" }}
+                  >
+                    {isRecording ? (
+                      <span className="h-5 w-5 rounded-[5px] bg-ink" />
+                    ) : countdown > 0 ? (
+                      <span className="text-2xl font-bold text-lime">
+                        {countdown}
+                      </span>
+                    ) : (
+                      <span className="h-5 w-5 rounded-full bg-lime" />
+                    )}
+                  </button>
+                </div>
+
+                <canvas
+                  ref={canvasRef}
+                  className={`w-full max-w-[300px] transition-all duration-300 ${
+                    isRecording ? "h-10 opacity-100" : "h-0 opacity-0"
+                  }`}
+                />
+
+                <p className="text-center text-sm text-[var(--muted)]">
+                  {isRecording
+                    ? mode === "fast"
+                      ? `Recording · ${Math.max(
+                          0,
+                          Math.ceil(FAST_ANSWER_LIMIT - elapsed)
+                        )}s left — tap to stop and submit`
+                      : `Recording · ${elapsed.toFixed(0)}s — tap to stop`
+                    : countdown > 0
+                      ? `Read the question — recording starts in ${countdown}s`
+                      : isBusy
+                        ? "Processing your answer…"
+                        : recordedBlob
+                          ? `Recorded ${recordedDuration.toFixed(1)}s — tap to re-record`
+                          : "Tap to record your answer"}
+                </p>
+
+                {mode === "fast" && isRecording && (
+                  <div className="h-2.5 w-full max-w-[300px] overflow-hidden rounded-full border border-ink bg-grey">
+                    <div
+                      className="h-full bg-lime transition-[width] duration-200"
+                      style={{
+                        width: `${Math.min(100, (elapsed / FAST_ANSWER_LIMIT) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              {mode === "fast" ? (
+                <p className="label text-center leading-relaxed">
+                  {isBusy
+                    ? "Submitting your answer…"
+                    : "Answers submit automatically — no re-records"}
+                </p>
+              ) : (
+                <button
+                  onClick={() => handleSubmitAnswer()}
+                  disabled={isBusy || !recordedBlob}
+                  className="btn btn-dark self-start px-7 py-4 text-[15px] disabled:cursor-not-allowed"
+                >
+                  {isBusy ? "Evaluating your answer…" : "Submit Answer"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {stage === "complete" && report && (
+            <div className="rise flex flex-col gap-6">
+              <div className="flex flex-col items-center gap-6 sm:flex-row">
+                <div
+                  className="dial flex h-28 w-28 shrink-0 items-center justify-center rounded-full border border-ink"
+                  style={{ "--pct": `${gradePct}%` } as React.CSSProperties}
+                >
+                  <div className="flex h-[92px] w-[92px] items-center justify-center rounded-full border border-ink bg-white">
+                    <span className="text-3xl font-bold">{report.grade}</span>
+                  </div>
+                </div>
+                <div className="text-center sm:text-left">
+                  <p className="label mb-2">Final grade</p>
+                  <h2 className="text-[30px] leading-tight font-bold tracking-tight">
+                    <span className="mark">{occupation}</span>
+                  </h2>
+                  <p className="mt-2 text-sm text-[var(--muted)]">
+                    {TOTAL_QUESTIONS} questions · {activeMode.name} mode ·{" "}
+                    {avgWpm} WPM average
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-[28px] border border-ink bg-grey p-6">
+                <div className="mb-4 flex items-center justify-between">
+                  <p className="label">Speaking pace</p>
+                  <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
+                    {avgWpm} WPM
+                  </span>
+                </div>
+                <div className="relative h-3 rounded-full border border-ink bg-white">
+                  <div
+                    className="absolute inset-y-0 bg-lime"
+                    style={{
+                      left: `${(IDEAL_WPM_MIN / WPM_SCALE_MAX) * 100}%`,
+                      width: `${((IDEAL_WPM_MAX - IDEAL_WPM_MIN) / WPM_SCALE_MAX) * 100}%`,
+                    }}
+                  />
+                  <div
+                    className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-ink"
+                    style={{
+                      left: `${(Math.min(avgWpm, WPM_SCALE_MAX) / WPM_SCALE_MAX) * 100}%`,
+                    }}
+                  />
+                </div>
+                <div className="label mt-2.5 flex justify-between">
+                  <span>0</span>
+                  <span className="text-ink">
+                    Ideal {IDEAL_WPM_MIN}–{IDEAL_WPM_MAX}
+                  </span>
+                  <span>{WPM_SCALE_MAX}</span>
+                </div>
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                {[
+                  ["Content", report.contentAssessment],
+                  ["Delivery", report.deliveryAssessment],
+                ].map(([title, body]) => (
+                  <div
+                    key={title}
+                    className="rounded-[28px] border border-ink bg-white p-6"
+                  >
+                    <span className="mark mb-3 inline-block text-[15px] font-bold">
+                      {title}
+                    </span>
+                    <p className="text-sm leading-relaxed text-[var(--muted)]">
+                      {body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid gap-5 sm:grid-cols-2">
+                <div className="rounded-[28px] border border-ink bg-lime p-6">
+                  <p className="mb-4 text-[15px] font-bold">Strengths</p>
+                  <ul className="flex flex-col gap-3 text-sm">
+                    {report.strengths.length > 0 ? (
+                      report.strengths.map((s, i) => (
+                        <li key={i} className="flex gap-3">
+                          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-ink" />
+                          <span className="leading-relaxed">{s}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="leading-relaxed text-[var(--muted)]">
+                        Nothing stood out this round — try again with fuller answers.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+                <div className="rounded-[28px] border border-ink bg-ink p-6 text-white">
+                  <p className="mb-4 text-[15px] font-bold text-lime">
+                    Areas to improve
+                  </p>
+                  <ul className="flex flex-col gap-3 text-sm">
+                    {report.improvements.length > 0 ? (
+                      report.improvements.map((s, i) => (
+                        <li key={i} className="flex gap-3">
+                          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-lime" />
+                          <span className="leading-relaxed">{s}</span>
+                        </li>
+                      ))
+                    ) : (
+                      <li className="leading-relaxed text-white/70">
+                        No major gaps flagged this round.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              </div>
+
+              {mode === "detailed" && (
+                <div className="flex flex-col gap-3">
+                  <p className="label mb-1">Answer by answer</p>
+                  {history.map((turn, i) => (
+                    <details
+                      key={i}
+                      className="group rounded-[24px] border border-ink bg-grey px-5 py-4"
+                    >
+                      <summary className="flex cursor-pointer items-center gap-3">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-ink bg-lime text-[12px] font-bold">
+                          {pad(i + 1)}
+                        </span>
+                        <span className="flex-1 text-sm font-medium">
+                          {turn.question}
+                        </span>
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-ink bg-white text-sm transition-transform group-open:rotate-90">
+                          ›
+                        </span>
+                      </summary>
+                      <div className="mt-4 flex flex-col gap-3 border-t border-ink/20 pt-4">
+                        <p className="text-sm leading-relaxed text-[var(--muted)] italic">
+                          &ldquo;{turn.answer}&rdquo;
+                        </p>
+                        <p className="label">
+                          {turn.wpm} WPM
+                          {turn.feedback && turn.feedback.fillers.length > 0
+                            ? ` · fillers: ${turn.feedback.fillers
+                                .map((f) => `${f.word} ×${f.count}`)
+                                .join(", ")}`
+                            : " · no fillers"}
+                        </p>
+                        {turn.feedback && (
+                          <>
+                            <p className="text-sm leading-relaxed">
+                              {turn.feedback.starNote}
+                            </p>
+                            <p className="text-sm leading-relaxed">
+                              {turn.feedback.ramblingNote}
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              )}
+
+              <button
+                onClick={handleRestart}
+                className="btn btn-lime self-start px-7 py-4 text-[15px]"
+              >
+                Start a new interview
+              </button>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

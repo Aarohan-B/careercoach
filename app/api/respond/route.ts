@@ -1,6 +1,16 @@
 import { chatComplete, transcribeAudio } from "@/lib/hf";
+import {
+  AnswerFeedback,
+  countFillers,
+  parseAnswerFeedback,
+} from "@/lib/feedback";
 
-type Turn = { question: string; answer: string; wpm: number };
+type Turn = {
+  question: string;
+  answer: string;
+  wpm: number;
+  feedback?: AnswerFeedback;
+};
 type Report = {
   grade: string;
   contentAssessment: string;
@@ -45,6 +55,7 @@ export async function POST(request: Request) {
   const qCount = Number(formData.get("qCount"));
   const currentQuestion = formData.get("currentQuestion");
   const durationSec = Number(formData.get("durationSec"));
+  const mode = String(formData.get("mode") || "basic");
   const history: Turn[] = JSON.parse(
     (formData.get("history") as string) || "[]"
   );
@@ -62,16 +73,41 @@ export async function POST(request: Request) {
     const wpm =
       durationSec > 0 ? Math.round((wordCount / durationSec) * 60) : 0;
 
-    const nextHistory = [
-      ...history,
-      { question: currentQuestion, answer: transcript, wpm },
-    ];
+    const { fillers, fillerRate } = countFillers(transcript, wordCount);
+
+    const feedbackPromise =
+      mode === "detailed"
+        ? chatComplete(
+            `You are an interview coach reviewing one answer from a candidate for the role: '${occupation}'.
+
+Question: "${currentQuestion}"
+Answer transcript: "${transcript}"
+Answer length: ${wordCount} words spoken over ${Math.round(durationSec)} seconds (${wpm} WPM).
+Filler words detected: ${
+              fillers.length > 0
+                ? fillers.map((f) => `${f.word} x${f.count}`).join(", ")
+                : "none"
+            }.
+
+Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every value under 35 words:
+{
+  "starNote": "1-2 sentences on whether the answer follows the STAR structure (Situation, Task, Action, Result) and which parts are missing or thin",
+  "ramblingNote": "1-2 sentences on focus and concision — did the answer stay on the question, or drift and repeat itself?",
+  "tip": "one specific, actionable sentence the candidate could apply to the very next answer"
+}`,
+            600
+          )
+        : null;
 
     if (qCount >= 5) {
-      const feedbackPrompt = `You are an expert interviewer evaluating a candidate for the role: '${occupation}'.
+      const reportPrompt = `You are an expert interviewer evaluating a candidate for the role: '${occupation}'.
 Review the following 5 interview turns (question, candidate answer, and speaking pace in WPM):
 
-${JSON.stringify(nextHistory, null, 2)}
+${JSON.stringify(
+  [...history, { question: currentQuestion, answer: transcript, wpm }],
+  null,
+  2
+)}
 
 Evaluate the candidate and respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
@@ -82,14 +118,25 @@ Evaluate the candidate and respond with ONLY a single valid JSON object — no m
   "improvements": ["area to improve 1", "area to improve 2"]
 }`;
 
-      const raw = await chatComplete(feedbackPrompt, 900);
-      const report = parseReport(raw);
+      const [rawReport, rawFeedback] = await Promise.all([
+        chatComplete(reportPrompt, 900),
+        feedbackPromise,
+      ]);
+
+      const feedback = rawFeedback
+        ? parseAnswerFeedback(rawFeedback, fillers, fillerRate)
+        : undefined;
+
       return Response.json({
         done: true,
         transcript,
         wpm,
-        history: nextHistory,
-        report,
+        feedback,
+        history: [
+          ...history,
+          { question: currentQuestion, answer: transcript, wpm, feedback },
+        ],
+        report: parseReport(rawReport),
       });
     }
 
@@ -99,17 +146,32 @@ Evaluate the candidate and respond with ONLY a single valid JSON object — no m
 Question asked: "${currentQuestion}"
 Candidate answer: "${transcript}"
 
-Generate Question ${nextQCount} of 5. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.
+Generate Question ${nextQCount} of 5. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.${
+      mode === "fast"
+        ? " This is a rapid-fire round — keep the question under 20 words so it can be read in a few seconds."
+        : ""
+    }
 
 Respond with only the question text itself — no preamble, labels, restating the candidate's answer, or commentary.`;
 
-    const nextQuestion = await chatComplete(nextQPrompt, 200);
+    const [nextQuestion, rawFeedback] = await Promise.all([
+      chatComplete(nextQPrompt, 200),
+      feedbackPromise,
+    ]);
+
+    const feedback = rawFeedback
+      ? parseAnswerFeedback(rawFeedback, fillers, fillerRate)
+      : undefined;
 
     return Response.json({
       done: false,
       transcript,
       wpm,
-      history: nextHistory,
+      feedback,
+      history: [
+        ...history,
+        { question: currentQuestion, answer: transcript, wpm, feedback },
+      ],
       nextQuestion,
       nextQCount,
     });

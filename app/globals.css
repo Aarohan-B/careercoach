@@ -1,37 +1,106 @@
 @import "tailwindcss";
 
 :root {
-  --background: #05010f;
-  --foreground: #f5f3ff;
+  --background: #ffffff;
+  --foreground: #191a23;
+  --lime: #b9ff66;
+  --grey: #f3f3f3;
+  --muted: rgba(25, 26, 35, 0.7);
+  --faint: rgba(25, 26, 35, 0.5);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-lime: var(--lime);
+  --color-ink: var(--foreground);
+  --color-grey: var(--grey);
+  --font-sans: var(--font-space-grotesk);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-family: var(--font-space-grotesk), Arial, Helvetica, sans-serif;
 }
 
-@keyframes gradient-shift {
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
+/* Bordered card with the hard offset shadow the whole design leans on. */
+.card {
+  background: var(--background);
+  border: 1px solid var(--foreground);
+  border-radius: 32px;
+  box-shadow: 0 5px 0 0 var(--foreground);
+}
+
+.card-lime {
+  background: var(--lime);
+}
+.card-grey {
+  background: var(--grey);
+}
+.card-dark {
+  background: var(--foreground);
+  color: #fff;
+  border-color: var(--foreground);
+}
+
+/* Lime highlight behind a run of heading text. */
+.mark {
+  background: var(--lime);
+  border-radius: 7px;
+  padding: 0 0.18em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.btn {
+  border: 1px solid var(--foreground);
+  border-radius: 14px;
+  font-weight: 500;
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease,
+    background-color 120ms ease;
+  box-shadow: 0 4px 0 0 var(--foreground);
+}
+.btn:hover:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 0 var(--foreground);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 0 var(--foreground);
+}
+.btn:disabled {
+  opacity: 0.35;
+  box-shadow: 0 4px 0 0 var(--foreground);
+}
+
+.btn-dark {
+  background: var(--foreground);
+  color: #fff;
+}
+.btn-lime {
+  background: var(--lime);
+  color: var(--foreground);
+}
+.btn-white {
+  background: #fff;
+  color: var(--foreground);
 }
 
 @keyframes pulse-ring {
   0% {
-    transform: scale(0.9);
-    opacity: 0.7;
+    transform: scale(0.94);
+    opacity: 0.6;
   }
   100% {
     transform: scale(1.7);
@@ -39,11 +108,58 @@ body {
   }
 }
 
-.animate-gradient-bg {
-  background-size: 200% 200%;
-  animation: gradient-shift 14s ease infinite;
-}
-
 .pulse-ring {
   animation: pulse-ring 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.rise {
+  animation: rise 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.breathe {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+/* Report grade ring — --pct drives how far the lime arc sweeps. */
+.dial {
+  background: conic-gradient(var(--lime) var(--pct), var(--grey) 0);
+}
+
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-ring,
+  .rise,
+  .breathe {
+    animation: none;
+  }
+  .btn {
+    transition: none;
+  }
 }
