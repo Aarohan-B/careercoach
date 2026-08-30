@@ -56,6 +56,10 @@ export async function POST(request: Request) {
   const currentQuestion = formData.get("currentQuestion");
   const durationSec = Number(formData.get("durationSec"));
   const mode = String(formData.get("mode") || "basic");
+  const totalQuestions = Math.min(
+    10,
+    Math.max(1, Number(formData.get("totalQuestions")) || 5)
+  );
   const history: Turn[] = JSON.parse(
     (formData.get("history") as string) || "[]"
   );
@@ -99,9 +103,11 @@ Respond with ONLY a single valid JSON object — no markdown code fences, no com
           )
         : null;
 
-    if (qCount >= 5) {
+    if (qCount >= totalQuestions) {
       const reportPrompt = `You are an expert interviewer evaluating a candidate for the role: '${occupation}'.
-Review the following 5 interview turns (question, candidate answer, and speaking pace in WPM):
+Review the following ${totalQuestions} interview turn${
+        totalQuestions === 1 ? "" : "s"
+      } (question, candidate answer, and speaking pace in WPM):
 
 ${JSON.stringify(
   [...history, { question: currentQuestion, answer: transcript, wpm }],
@@ -146,7 +152,7 @@ Evaluate the candidate and respond with ONLY a single valid JSON object — no m
 Question asked: "${currentQuestion}"
 Candidate answer: "${transcript}"
 
-Generate Question ${nextQCount} of 5. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.${
+Generate Question ${nextQCount} of ${totalQuestions}. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.${
       mode === "fast"
         ? " This is a rapid-fire round — keep the question under 20 words so it can be read in a few seconds."
         : ""

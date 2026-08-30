@@ -19,12 +19,13 @@ type Report = {
 type Stage = "setup" | "interview" | "complete";
 type Mode = "basic" | "detailed" | "fast";
 
-const TOTAL_QUESTIONS = 5;
+const DEFAULT_QUESTIONS = 5;
+const MIN_QUESTIONS = 1;
+const MAX_QUESTIONS = 10;
 const WPM_SCALE_MAX = 220;
 const IDEAL_WPM_MIN = 130;
 const IDEAL_WPM_MAX = 160;
 const READ_SECONDS = 5;
-const FAST_ANSWER_LIMIT = 60;
 
 const GRADE_SCALE = [
   "F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+",
@@ -57,8 +58,8 @@ const MODES: {
     id: "fast",
     name: "Fast-paced",
     tagline: "Think on your feet",
-    meta: `${READ_SECONDS}s read · ${FAST_ANSWER_LIMIT}s cap · auto-submit`,
-    description: `${READ_SECONDS} seconds to read the question, then recording starts on its own. Answers cap at ${FAST_ANSWER_LIMIT}s and submit the moment you stop — no re-records, no overthinking.`,
+    meta: `${READ_SECONDS}s read · auto-submit`,
+    description: `${READ_SECONDS} seconds to read the question, then recording starts on its own and your answer submits the moment you stop — no re-records, no overthinking.`,
   },
 ];
 
@@ -68,6 +69,7 @@ export default function Home() {
   const [stage, setStage] = useState<Stage>("setup");
   const [mode, setMode] = useState<Mode>("basic");
   const [occupation, setOccupation] = useState("");
+  const [totalQuestions, setTotalQuestions] = useState(DEFAULT_QUESTIONS);
   const [qCount, setQCount] = useState(0);
   const [currentQuestion, setCurrentQuestion] = useState("");
   const [history, setHistory] = useState<Turn[]>([]);
@@ -178,6 +180,7 @@ export default function Home() {
       formData.append("history", JSON.stringify(history));
       formData.append("durationSec", String(recordedDuration));
       formData.append("mode", mode);
+      formData.append("totalQuestions", String(totalQuestions));
 
       const res = await fetch("/api/respond", { method: "POST", body: formData });
       const data = await res.json();
@@ -233,16 +236,10 @@ export default function Home() {
   useEffect(() => {
     if (!isRecording) return;
     const id = setInterval(() => {
-      const seconds = (Date.now() - recordStartRef.current) / 1000;
-      setElapsed(seconds);
-      if (mode === "fast" && seconds >= FAST_ANSWER_LIMIT) {
-        mediaRecorderRef.current?.stop();
-        setIsRecording(false);
-        autoSubmitRef.current = true;
-      }
+      setElapsed((Date.now() - recordStartRef.current) / 1000);
     }, 200);
     return () => clearInterval(id);
-  }, [isRecording, mode]);
+  }, [isRecording]);
 
   useEffect(() => {
     if (!recordedBlob || !autoSubmitRef.current) return;
@@ -414,8 +411,8 @@ export default function Home() {
                   Who are you <span className="mark">interviewing</span> as?
                 </h1>
                 <p className="mt-4 max-w-md text-[15px] leading-relaxed text-[var(--muted)]">
-                  Five questions from an AI hiring manager, scored on what you say
-                  and how you say it.
+                  Questions from an AI hiring manager, scored on what you say and
+                  how you say it.
                 </p>
               </div>
 
@@ -436,9 +433,46 @@ export default function Home() {
                 </button>
               </div>
 
+              <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-[15px] font-bold">How many questions?</p>
+                  <p className="mt-0.5 text-xs text-[var(--muted)]">
+                    Anywhere from {MIN_QUESTIONS} to {MAX_QUESTIONS}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() =>
+                      setTotalQuestions((n) => Math.max(MIN_QUESTIONS, n - 1))
+                    }
+                    disabled={totalQuestions <= MIN_QUESTIONS}
+                    aria-label="Fewer questions"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-ink bg-white text-xl font-bold transition-colors hover:bg-lime disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-white"
+                  >
+                    −
+                  </button>
+                  <span
+                    aria-live="polite"
+                    className="w-10 text-center text-3xl font-bold tabular-nums"
+                  >
+                    {totalQuestions}
+                  </span>
+                  <button
+                    onClick={() =>
+                      setTotalQuestions((n) => Math.min(MAX_QUESTIONS, n + 1))
+                    }
+                    disabled={totalQuestions >= MAX_QUESTIONS}
+                    aria-label="More questions"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-ink bg-white text-xl font-bold transition-colors hover:bg-lime disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-white"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-3 gap-4">
                 {[
-                  ["05", "Questions"],
+                  [pad(totalQuestions), "Questions"],
                   ["AI", "Interviewer"],
                   ["WPM", "Pace tracked"],
                 ].map(([big, small]) => (
@@ -458,7 +492,7 @@ export default function Home() {
             <div className="flex flex-col gap-6">
               <div>
                 <div className="mb-3 flex gap-2">
-                  {Array.from({ length: TOTAL_QUESTIONS }).map((_, i) => (
+                  {Array.from({ length: totalQuestions }).map((_, i) => (
                     <div
                       key={i}
                       className={`h-2.5 flex-1 rounded-full border border-ink transition-all duration-500 ${
@@ -472,7 +506,7 @@ export default function Home() {
                   ))}
                 </div>
                 <p className="label">
-                  Question {pad(qCount)} of {pad(TOTAL_QUESTIONS)}
+                  Question {pad(qCount)} of {pad(totalQuestions)}
                 </p>
               </div>
 
@@ -605,10 +639,7 @@ export default function Home() {
                 <p className="text-center text-sm text-[var(--muted)]">
                   {isRecording
                     ? mode === "fast"
-                      ? `Recording · ${Math.max(
-                          0,
-                          Math.ceil(FAST_ANSWER_LIMIT - elapsed)
-                        )}s left — tap to stop and submit`
+                      ? `Recording · ${elapsed.toFixed(0)}s — tap to stop and submit`
                       : `Recording · ${elapsed.toFixed(0)}s — tap to stop`
                     : countdown > 0
                       ? `Read the question — recording starts in ${countdown}s`
@@ -619,16 +650,6 @@ export default function Home() {
                           : "Tap to record your answer"}
                 </p>
 
-                {mode === "fast" && isRecording && (
-                  <div className="h-2.5 w-full max-w-[300px] overflow-hidden rounded-full border border-ink bg-grey">
-                    <div
-                      className="h-full bg-lime transition-[width] duration-200"
-                      style={{
-                        width: `${Math.min(100, (elapsed / FAST_ANSWER_LIMIT) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                )}
               </div>
 
               {mode === "fast" ? (
@@ -666,8 +687,8 @@ export default function Home() {
                     <span className="mark">{occupation}</span>
                   </h2>
                   <p className="mt-2 text-sm text-[var(--muted)]">
-                    {TOTAL_QUESTIONS} questions · {activeMode.name} mode ·{" "}
-                    {avgWpm} WPM average
+                    {totalQuestions} question{totalQuestions === 1 ? "" : "s"} ·{" "}
+                    {activeMode.name} mode · {avgWpm} WPM average
                   </p>
                 </div>
               </div>
