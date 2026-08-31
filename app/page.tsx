@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AnswerFeedback } from "@/lib/feedback";
+import {
+  DIMENSIONS,
+  MAX_SCORE,
+  SCORE_LABELS,
+  totalScore,
+  type RubricScore,
+} from "@/lib/rubric";
 
 type Turn = {
   question: string;
@@ -11,8 +18,9 @@ type Turn = {
 };
 type Report = {
   grade: string;
-  contentAssessment: string;
-  deliveryAssessment: string;
+  total: number;
+  scores: RubricScore[];
+  summary: string;
   strengths: string[];
   improvements: string[];
 };
@@ -27,9 +35,51 @@ const IDEAL_WPM_MIN = 130;
 const IDEAL_WPM_MAX = 160;
 const READ_SECONDS = 5;
 
-const GRADE_SCALE = [
-  "F", "D-", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+",
-];
+const dimensionName = (id: RubricScore["id"]) =>
+  DIMENSIONS.find((d) => d.id === id)?.name ?? id;
+
+/** One rubric line: name, 5 segments filled to the score, and the note. */
+function ScoreRow({
+  score,
+  onLime = false,
+}: {
+  score: RubricScore;
+  onLime?: boolean;
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-3">
+        <p className="w-[92px] shrink-0 text-[13px] font-bold">
+          {dimensionName(score.id)}
+        </p>
+        <div className="flex flex-1 gap-1">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <span
+              key={i}
+              className={`h-2.5 flex-1 rounded-full border border-ink ${
+                i < score.score
+                  ? onLime
+                    ? "bg-ink"
+                    : "bg-lime"
+                  : onLime
+                    ? "bg-white/40"
+                    : "bg-grey"
+              }`}
+            />
+          ))}
+        </div>
+        <p className="w-[108px] shrink-0 text-right text-[11px] font-bold tracking-wide whitespace-nowrap uppercase">
+          {score.score}/5 · {SCORE_LABELS[score.score]}
+        </p>
+      </div>
+      {score.note && (
+        <p className="mt-1.5 pl-[104px] text-[13px] leading-relaxed text-[var(--muted)]">
+          {score.note}
+        </p>
+      )}
+    </div>
+  );
+}
 
 const MODES: {
   id: Mode;
@@ -50,9 +100,9 @@ const MODES: {
     id: "detailed",
     name: "Detailed",
     tagline: "Coaching every turn",
-    meta: "Notes after every answer",
+    meta: "Scored after every answer",
     description:
-      "Everything in Basic, plus instant coaching after each answer — filler words, rambling, and how well you hit the STAR structure — so you can fix it on the next question.",
+      "Everything in Basic, plus the full rubric scored after each answer — relevance, structure, specificity, depth and delivery — so you can fix the weak one on the next question.",
   },
   {
     id: "fast",
@@ -303,9 +353,7 @@ export default function Home() {
     if (stage === "complete") handleRestart();
   }
 
-  const gradeIndex = report ? GRADE_SCALE.indexOf(report.grade) : -1;
-  const gradePct =
-    gradeIndex >= 0 ? ((gradeIndex + 1) / GRADE_SCALE.length) * 100 : 65;
+  const gradePct = report ? (report.total / MAX_SCORE) * 100 : 0;
 
   return (
     <div className="flex min-h-screen flex-col bg-white p-4 sm:p-6">
@@ -526,10 +574,15 @@ export default function Home() {
                 <div className="rise rounded-[28px] border border-ink bg-lime p-6">
                   <div className="mb-4 flex items-center justify-between">
                     <p className="text-[11px] font-bold tracking-wider uppercase">
-                      Notes on answer {pad(qCount - 1)}
+                      Scored answer {pad(qCount - 1)}
                     </p>
-                    <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
-                      {lastTurn.wpm} WPM
+                    <span className="flex gap-2">
+                      <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
+                        {lastTurn.wpm} WPM
+                      </span>
+                      <span className="rounded-full border border-ink bg-ink px-3 py-1 text-[11px] font-bold text-lime">
+                        {totalScore(lastTurn.feedback.scores)}/{MAX_SCORE}
+                      </span>
                     </span>
                   </div>
                   <div className="flex flex-col gap-4">
@@ -555,19 +608,10 @@ export default function Home() {
                         )}
                       </p>
                     </div>
-                    <div>
-                      <p className="label mb-1.5 text-ink/60">STAR structure</p>
-                      <p className="text-[15px] leading-relaxed">
-                        {lastTurn.feedback.starNote}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="label mb-1.5 text-ink/60">
-                        Focus &amp; concision
-                      </p>
-                      <p className="text-[15px] leading-relaxed">
-                        {lastTurn.feedback.ramblingNote}
-                      </p>
+                    <div className="flex flex-col gap-4 border-t border-ink/20 pt-4">
+                      {lastTurn.feedback.scores.map((score) => (
+                        <ScoreRow key={score.id} score={score} onLime />
+                      ))}
                     </div>
                     {lastTurn.feedback.tip && (
                       <div className="rounded-2xl border border-ink bg-ink px-5 py-4">
@@ -682,7 +726,9 @@ export default function Home() {
                   </div>
                 </div>
                 <div className="text-center sm:text-left">
-                  <p className="label mb-2">Final grade</p>
+                  <p className="label mb-2">
+                    Final grade · {report.total}/{MAX_SCORE} points
+                  </p>
                   <h2 className="text-[30px] leading-tight font-bold tracking-tight">
                     <span className="mark">{occupation}</span>
                   </h2>
@@ -692,6 +738,12 @@ export default function Home() {
                   </p>
                 </div>
               </div>
+
+              {report.summary && (
+                <p className="max-w-3xl text-[15px] leading-relaxed">
+                  {report.summary}
+                </p>
+              )}
 
               <div className="rounded-[28px] border border-ink bg-grey p-6">
                 <div className="mb-4 flex items-center justify-between">
@@ -724,23 +776,20 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="grid gap-5 sm:grid-cols-2">
-                {[
-                  ["Content", report.contentAssessment],
-                  ["Delivery", report.deliveryAssessment],
-                ].map(([title, body]) => (
-                  <div
-                    key={title}
-                    className="rounded-[28px] border border-ink bg-white p-6"
-                  >
-                    <span className="mark mb-3 inline-block text-[15px] font-bold">
-                      {title}
-                    </span>
-                    <p className="text-sm leading-relaxed text-[var(--muted)]">
-                      {body}
-                    </p>
-                  </div>
-                ))}
+              <div className="rounded-[28px] border border-ink bg-white p-6">
+                <div className="mb-5 flex items-center justify-between">
+                  <span className="mark inline-block text-[15px] font-bold">
+                    Rubric
+                  </span>
+                  <span className="rounded-full border border-ink bg-grey px-3 py-1 text-[11px] font-bold">
+                    {report.total}/{MAX_SCORE}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-5">
+                  {report.scores.map((score) => (
+                    <ScoreRow key={score.id} score={score} />
+                  ))}
+                </div>
               </div>
 
               <div className="grid gap-5 sm:grid-cols-2">
@@ -814,14 +863,11 @@ export default function Home() {
                             : " · no fillers"}
                         </p>
                         {turn.feedback && (
-                          <>
-                            <p className="text-sm leading-relaxed">
-                              {turn.feedback.starNote}
-                            </p>
-                            <p className="text-sm leading-relaxed">
-                              {turn.feedback.ramblingNote}
-                            </p>
-                          </>
+                          <div className="mt-1 flex flex-col gap-4">
+                            {turn.feedback.scores.map((score) => (
+                              <ScoreRow key={score.id} score={score} />
+                            ))}
+                          </div>
                         )}
                       </div>
                     </details>

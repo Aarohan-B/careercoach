@@ -4,6 +4,16 @@ import {
   countFillers,
   parseAnswerFeedback,
 } from "@/lib/feedback";
+import { parseLooseJson } from "@/lib/json";
+import {
+  gradeFromTotal,
+  MAX_SCORE,
+  parseScores,
+  rubricPromptBlock,
+  RubricScore,
+  SCORE_ANCHOR_LINE,
+  totalScore,
+} from "@/lib/rubric";
 
 type Turn = {
   question: string;
@@ -13,38 +23,29 @@ type Turn = {
 };
 type Report = {
   grade: string;
-  contentAssessment: string;
-  deliveryAssessment: string;
+  total: number;
+  scores: RubricScore[];
+  summary: string;
   strengths: string[];
   improvements: string[];
 };
 
 function parseReport(raw: string): Report {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?/i, "")
-    .replace(/```$/, "")
-    .trim();
-  try {
-    const parsed = JSON.parse(cleaned);
-    return {
-      grade: String(parsed.grade ?? "N/A"),
-      contentAssessment: String(parsed.contentAssessment ?? ""),
-      deliveryAssessment: String(parsed.deliveryAssessment ?? ""),
-      strengths: Array.isArray(parsed.strengths) ? parsed.strengths.map(String) : [],
-      improvements: Array.isArray(parsed.improvements)
-        ? parsed.improvements.map(String)
-        : [],
-    };
-  } catch {
-    return {
-      grade: "N/A",
-      contentAssessment: raw,
-      deliveryAssessment: "",
-      strengths: [],
-      improvements: [],
-    };
-  }
+  const parsed = parseLooseJson(raw);
+  const scores = parseScores(parsed?.scores);
+  const total = totalScore(scores);
+
+  const asStrings = (value: unknown) =>
+    Array.isArray(value) ? value.map(String) : [];
+
+  return {
+    grade: gradeFromTotal(total),
+    total,
+    scores,
+    summary: typeof parsed?.summary === "string" ? parsed.summary : "",
+    strengths: asStrings(parsed?.strengths),
+    improvements: asStrings(parsed?.improvements),
+  };
 }
 
 export async function POST(request: Request) {
@@ -78,54 +79,80 @@ export async function POST(request: Request) {
       durationSec > 0 ? Math.round((wordCount / durationSec) * 60) : 0;
 
     const { fillers, fillerRate } = countFillers(transcript, wordCount);
+    const fillerSummary =
+      fillers.length > 0
+        ? `${fillers.map((f) => `${f.word} x${f.count}`).join(", ")} (${fillerRate}% of words)`
+        : "none";
 
     const feedbackPromise =
       mode === "detailed"
         ? chatComplete(
-            `You are an interview coach reviewing one answer from a candidate for the role: '${occupation}'.
+            `You are an interview coach scoring ONE answer from a candidate for the role: '${occupation}'.
 
 Question: "${currentQuestion}"
 Answer transcript: "${transcript}"
-Answer length: ${wordCount} words spoken over ${Math.round(durationSec)} seconds (${wpm} WPM).
-Filler words detected: ${
-              fillers.length > 0
-                ? fillers.map((f) => `${f.word} x${f.count}`).join(", ")
-                : "none"
-            }.
+Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds (${wpm} WPM; the ideal range is 130-160). Filler words: ${fillerSummary}.
 
-Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every value under 35 words:
+Score this answer on each rubric dimension from 1 to 5:
+${rubricPromptBlock()}
+
+${SCORE_ANCHOR_LINE} Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
+
+Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every note under 25 words:
 {
-  "starNote": "1-2 sentences on whether the answer follows the STAR structure (Situation, Task, Action, Result) and which parts are missing or thin",
-  "ramblingNote": "1-2 sentences on focus and concision — did the answer stay on the question, or drift and repeat itself?",
+  "scores": {
+    "relevance": { "score": 3, "note": "one sentence of evidence from the answer" },
+    "structure": { "score": 3, "note": "..." },
+    "specificity": { "score": 3, "note": "..." },
+    "depth": { "score": 3, "note": "..." },
+    "delivery": { "score": 3, "note": "..." }
+  },
   "tip": "one specific, actionable sentence the candidate could apply to the very next answer"
 }`,
-            600
+            800
           )
         : null;
 
     if (qCount >= totalQuestions) {
-      const reportPrompt = `You are an expert interviewer evaluating a candidate for the role: '${occupation}'.
-Review the following ${totalQuestions} interview turn${
-        totalQuestions === 1 ? "" : "s"
-      } (question, candidate answer, and speaking pace in WPM):
+      const turns = [
+        ...history,
+        { question: currentQuestion, answer: transcript, wpm },
+      ];
+      const avgWpm = Math.round(
+        turns.reduce((sum, t) => sum + t.wpm, 0) / turns.length
+      );
 
-${JSON.stringify(
-  [...history, { question: currentQuestion, answer: transcript, wpm }],
-  null,
-  2
-)}
+      const reportPrompt = `You are an expert interviewer scoring a candidate for the role: '${occupation}'.
 
-Evaluate the candidate and respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
+Here is the full interview (question, candidate answer, and speaking pace in WPM):
+
+${JSON.stringify(turns, null, 2)}
+
+Measured delivery across the interview: ${avgWpm} WPM average (the ideal range is 130-160).
+
+Score the candidate overall on each rubric dimension from 1 to 5:
+${rubricPromptBlock()}
+
+${SCORE_ANCHOR_LINE} Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
+
+Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
-  "grade": "one of A+, A, A-, B+, B, B-, C+, C, C-, D+, D, D-, F",
-  "contentAssessment": "2-3 sentences evaluating accuracy, STAR method usage, and domain depth",
-  "deliveryAssessment": "2-3 sentences evaluating average pacing relative to the ideal 130-160 WPM range",
+  "scores": {
+    "relevance": { "score": 3, "note": "one sentence justifying this score, under 30 words" },
+    "structure": { "score": 3, "note": "..." },
+    "specificity": { "score": 3, "note": "..." },
+    "depth": { "score": 3, "note": "..." },
+    "delivery": { "score": 3, "note": "..." }
+  },
+  "summary": "2-3 sentences on the overall performance",
   "strengths": ["strength 1", "strength 2"],
   "improvements": ["area to improve 1", "area to improve 2"]
-}`;
+}
+
+Do not include a letter grade — it is calculated from your scores out of ${MAX_SCORE}.`;
 
       const [rawReport, rawFeedback] = await Promise.all([
-        chatComplete(reportPrompt, 900),
+        chatComplete(reportPrompt, 1100),
         feedbackPromise,
       ]);
 

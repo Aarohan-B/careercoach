@@ -1,10 +1,12 @@
+import { parseLooseJson } from "./json";
+import { DIMENSIONS, parseScores, RubricScore } from "./rubric";
+
 export type FillerHit = { word: string; count: number };
 
 export type AnswerFeedback = {
   fillers: FillerHit[];
   fillerRate: number;
-  starNote: string;
-  ramblingNote: string;
+  scores: RubricScore[];
   tip: string;
 };
 
@@ -50,28 +52,26 @@ export function parseAnswerFeedback(
   fillers: FillerHit[],
   fillerRate: number
 ): AnswerFeedback {
-  const cleaned = raw
-    .trim()
-    .replace(/^```(?:json)?/i, "")
-    .replace(/```$/, "")
-    .trim();
+  const parsed = parseLooseJson(raw);
 
-  try {
-    const parsed = JSON.parse(cleaned);
+  if (parsed) {
     return {
       fillers,
       fillerRate,
-      starNote: String(parsed.starNote ?? ""),
-      ramblingNote: String(parsed.ramblingNote ?? ""),
-      tip: String(parsed.tip ?? ""),
-    };
-  } catch {
-    return {
-      fillers,
-      fillerRate,
-      starNote: extractField(cleaned, "starNote"),
-      ramblingNote: extractField(cleaned, "ramblingNote"),
-      tip: extractField(cleaned, "tip"),
+      scores: parseScores(parsed.scores),
+      tip: typeof parsed.tip === "string" ? parsed.tip : "",
     };
   }
+
+  // Truncated response: salvage whatever individual fields survived.
+  return {
+    fillers,
+    fillerRate,
+    scores: DIMENSIONS.map((d) => ({
+      id: d.id,
+      score: 3,
+      note: extractField(raw, d.id),
+    })),
+    tip: extractField(raw, "tip"),
+  };
 }
