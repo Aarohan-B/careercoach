@@ -62,22 +62,26 @@ export const SCORE_LABELS = [
 
 export const MAX_SCORE = DIMENSIONS.length * 5;
 
-// Highest band whose threshold the total clears.
+// Highest band whose percentage-of-maximum threshold the total clears.
 const GRADE_BANDS: [number, string][] = [
-  [24, "A+"],
-  [22, "A"],
-  [20, "A-"],
-  [18, "B+"],
-  [16, "B"],
-  [14, "B-"],
-  [12, "C+"],
-  [10, "C"],
-  [8, "D"],
+  [97, "A+"],
+  [93, "A"],
+  [90, "A-"],
+  [87, "B+"],
+  [83, "B"],
+  [80, "B-"],
+  [77, "C+"],
+  [73, "C"],
+  [70, "C-"],
+  [67, "D+"],
+  [63, "D"],
+  [60, "D-"],
   [0, "F"],
 ];
 
 export function gradeFromTotal(total: number) {
-  return GRADE_BANDS.find(([min]) => total >= min)![1];
+  const pct = (total / MAX_SCORE) * 100;
+  return GRADE_BANDS.find(([min]) => pct >= min)![1];
 }
 
 export function totalScore(scores: RubricScore[]) {
