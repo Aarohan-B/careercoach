@@ -27,11 +27,31 @@ export async function chatComplete(prompt: string, maxTokens: number) {
   return content.trim();
 }
 
+/**
+ * The ASR provider allow-lists content types, and browsers disagree on what
+ * they put in Blob.type — iOS Safari records "audio/mp4", which the provider
+ * rejects outright even though those same bytes transcribe fine as the
+ * "audio/m4a" it does accept. Sniff the container instead of trusting the tag.
+ */
+async function asrContentType(audio: Blob) {
+  const header = new Uint8Array(await audio.slice(0, 12).arrayBuffer());
+  const ascii = (from: number, to: number) =>
+    String.fromCharCode(...header.slice(from, to));
+
+  if (ascii(4, 8) === "ftyp") return "audio/m4a"; // MP4/M4A — iOS Safari
+  if (header[0] === 0x1a && header[1] === 0x45) return "audio/webm"; // Matroska
+  if (ascii(0, 4) === "RIFF") return "audio/wav";
+  if (ascii(0, 4) === "OggS") return "audio/ogg";
+  if (ascii(0, 3) === "ID3") return "audio/mpeg";
+  if (header[0] === 0xff && (header[1] & 0xe0) === 0xe0) return "audio/mpeg";
+  return "audio/webm";
+}
+
 export async function transcribeAudio(audio: Blob) {
   const client = getClient();
   const result = await client.automaticSpeechRecognition({
     model: ASR_MODEL,
-    data: audio,
+    data: new Blob([audio], { type: await asrContentType(audio) }),
   });
   return result.text.trim();
 }
