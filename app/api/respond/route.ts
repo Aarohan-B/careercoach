@@ -1,4 +1,4 @@
-import { chatComplete, transcribeAudio } from "@/lib/hf";
+import { chatComplete, describeHfError, transcribeAudio } from "@/lib/hf";
 import {
   AnswerFeedback,
   countFillers,
@@ -216,9 +216,10 @@ Respond with only the question text itself — no preamble, labels, restating th
     });
   } catch (error) {
     console.error(error, (error as { httpResponse?: { body?: unknown } })?.httpResponse?.body);
-    return Response.json(
-      { error: "Failed to process your answer." },
-      { status: 500 }
+    const { status, message } = describeHfError(
+      error,
+      "Failed to process your answer."
     );
+    return Response.json({ error: message }, { status });
   }
 }

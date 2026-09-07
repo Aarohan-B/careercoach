@@ -55,3 +55,47 @@ export async function transcribeAudio(audio: Blob) {
   });
   return result.text.trim();
 }
+
+/**
+ * Provider failures all look alike from the client — a 500 and a shrug. Name
+ * the ones that are actionable so the cause is visible without reading logs.
+ */
+export function describeHfError(error: unknown, fallback: string) {
+  const err = error as {
+    status?: number;
+    httpResponse?: { status?: number };
+    message?: string;
+  };
+  const status = err?.status ?? err?.httpResponse?.status;
+
+  if (err?.message?.includes("HF_TOKEN")) {
+    return { status: 500, message: "HF_TOKEN is not set on the server." };
+  }
+
+  switch (status) {
+    case 401:
+    case 403:
+      return {
+        status: 502,
+        message: "Hugging Face rejected the access token — check HF_TOKEN.",
+      };
+    case 402:
+      return {
+        status: 502,
+        message:
+          "Your Hugging Face inference credits have run out. Add credits or upgrade to PRO to keep going.",
+      };
+    case 429:
+      return {
+        status: 502,
+        message: "Hugging Face is rate limiting right now — try again shortly.",
+      };
+    case 503:
+      return {
+        status: 502,
+        message: "The model is still warming up on Hugging Face — try again in a moment.",
+      };
+    default:
+      return { status: 500, message: fallback };
+  }
+}

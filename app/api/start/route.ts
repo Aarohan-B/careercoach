@@ -1,4 +1,4 @@
-import { chatComplete } from "@/lib/hf";
+import { chatComplete, describeHfError } from "@/lib/hf";
 
 export async function POST(request: Request) {
   const { occupation, mode } = await request.json();
@@ -19,9 +19,10 @@ Respond with only the question text itself — no preamble, labels, or commentar
     return Response.json({ question });
   } catch (error) {
     console.error(error, (error as { httpResponse?: { body?: unknown } })?.httpResponse?.body);
-    return Response.json(
-      { error: "Failed to generate the first question." },
-      { status: 500 }
+    const { status, message } = describeHfError(
+      error,
+      "Failed to generate the first question."
     );
+    return Response.json({ error: message }, { status });
   }
 }
