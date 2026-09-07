@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnswerFeedback } from "@/lib/feedback";
 import {
   DIMENSIONS,
+  MAX_DIMENSION_SCORE,
   MAX_SCORE,
+  scoreLabel,
   SCORE_LABELS,
   totalScore,
   type RubricScore,
@@ -35,8 +37,19 @@ const IDEAL_WPM_MIN = 130;
 const IDEAL_WPM_MAX = 160;
 const READ_SECONDS = 5;
 
+// DEV ONLY (?dev=1): read the URL flag without a hydration mismatch — the
+// server snapshot is false, the client re-reads immediately after hydrating.
+const neverChanges = () => () => {};
+const readDevFlag = () =>
+  new URLSearchParams(window.location.search).has("dev");
+const devFlagOnServer = () => false;
+
 const dimensionName = (id: RubricScore["id"]) =>
   DIMENSIONS.find((d) => d.id === id)?.name ?? id;
+
+// The meter keeps five segments — one per label band — so each is worth four
+// of the twenty points and the last filled one can sit part-way.
+const SEGMENT_POINTS = MAX_DIMENSION_SCORE / SCORE_LABELS.length;
 
 /** One rubric line: name, 5 segments filled to the score, and the note. */
 function ScoreRow({
@@ -53,23 +66,30 @@ function ScoreRow({
           {dimensionName(score.id)}
         </p>
         <div className="flex flex-1 gap-1">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <span
-              key={i}
-              className={`h-2.5 flex-1 rounded-full border border-ink ${
-                i < score.score
-                  ? onLime
-                    ? "bg-ink"
-                    : "bg-lime"
-                  : onLime
-                    ? "bg-white/40"
-                    : "bg-grey"
-              }`}
-            />
-          ))}
+          {SCORE_LABELS.map((_, i) => {
+            const fill = Math.min(
+              1,
+              Math.max(0, (score.score - i * SEGMENT_POINTS) / SEGMENT_POINTS)
+            );
+            return (
+              <span
+                key={i}
+                className={`relative h-2.5 flex-1 overflow-hidden rounded-full border border-ink ${
+                  onLime ? "bg-white/40" : "bg-grey"
+                }`}
+              >
+                <span
+                  className={`absolute inset-y-0 left-0 ${
+                    onLime ? "bg-ink" : "bg-lime"
+                  }`}
+                  style={{ width: `${fill * 100}%` }}
+                />
+              </span>
+            );
+          })}
         </div>
-        <p className="w-[108px] shrink-0 text-right text-[11px] font-bold tracking-wide whitespace-nowrap uppercase">
-          {score.score}/5 · {SCORE_LABELS[score.score]}
+        <p className="w-[140px] shrink-0 text-right text-[11px] font-bold tracking-wide whitespace-nowrap uppercase">
+          {score.score}/{MAX_DIMENSION_SCORE} · {scoreLabel(score.score)}
         </p>
       </div>
       {score.note && (
@@ -142,6 +162,16 @@ export default function Home() {
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordedDuration, setRecordedDuration] = useState(0);
 
+  // DEV ONLY (?dev=1): type answers instead of speaking them. Delete this
+  // block, the dev panel below, and the transcript branch in /api/respond.
+  const devMode = useSyncExternalStore(
+    neverChanges,
+    readDevFlag,
+    devFlagOnServer
+  );
+  const [typedAnswer, setTypedAnswer] = useState("");
+  const [typedWpm, setTypedWpm] = useState(145);
+
   const lastTurn = history.length > 0 ? history[history.length - 1] : null;
 
   async function handleStart() {
@@ -159,7 +189,7 @@ export default function Home() {
       setCurrentQuestion(data.question);
       setQCount(1);
       setStage("interview");
-      if (mode === "fast") setCountdown(READ_SECONDS);
+      if (mode === "fast" && !devMode) setCountdown(READ_SECONDS);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -219,16 +249,37 @@ export default function Home() {
       setError("Please record an answer before submitting.");
       return;
     }
+    await sendAnswer((formData) => {
+      formData.append("audio", blob, "answer.webm");
+      formData.append("durationSec", String(recordedDuration));
+    });
+  }
+
+  /** DEV ONLY: submit typed text as the answer, with a pace to score it on. */
+  async function handleSubmitTyped() {
+    const text = typedAnswer.trim();
+    if (!text) return;
+    const words = text.split(/\s+/).filter(Boolean).length;
+    // Send the duration that reproduces the chosen pace, so delivery is scored
+    // against a real WPM instead of the zero a typed answer would imply.
+    const seconds = (words / Math.max(1, typedWpm)) * 60;
+    setTypedAnswer("");
+    await sendAnswer((formData) => {
+      formData.append("transcript", text);
+      formData.append("durationSec", String(seconds));
+    });
+  }
+
+  async function sendAnswer(attach: (formData: FormData) => void) {
     setError("");
     setIsBusy(true);
     try {
       const formData = new FormData();
-      formData.append("audio", blob, "answer.webm");
+      attach(formData);
       formData.append("occupation", occupation);
       formData.append("qCount", String(qCount));
       formData.append("currentQuestion", currentQuestion);
       formData.append("history", JSON.stringify(history));
-      formData.append("durationSec", String(recordedDuration));
       formData.append("mode", mode);
       formData.append("totalQuestions", String(totalQuestions));
 
@@ -245,7 +296,7 @@ export default function Home() {
       } else {
         setCurrentQuestion(data.nextQuestion);
         setQCount(data.nextQCount);
-        if (mode === "fast") setCountdown(READ_SECONDS);
+        if (mode === "fast" && !devMode) setCountdown(READ_SECONDS);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -638,6 +689,54 @@ export default function Home() {
                   <p className="text-sm leading-relaxed text-[var(--muted)]">
                     &ldquo;{lastTurn.answer}&rdquo;
                   </p>
+                </div>
+              )}
+
+              {/* DEV ONLY (?dev=1) — delete this whole block when done. */}
+              {devMode && (
+                <div className="rounded-[28px] border-2 border-dashed border-ink bg-white p-5">
+                  <div className="mb-3 flex items-center justify-between gap-4">
+                    <p className="text-[11px] font-bold tracking-wider uppercase">
+                      Dev · typed answer
+                    </p>
+                    <label className="flex items-center gap-2 text-[11px] font-bold tracking-wider uppercase">
+                      Pace
+                      <input
+                        type="number"
+                        min={40}
+                        max={260}
+                        value={typedWpm}
+                        onChange={(e) => setTypedWpm(Number(e.target.value))}
+                        className="w-16 rounded-lg border border-ink bg-white px-2 py-1 text-right text-[13px] tabular-nums outline-none focus:bg-lime/20"
+                      />
+                      WPM
+                    </label>
+                  </div>
+                  <textarea
+                    value={typedAnswer}
+                    onChange={(e) => setTypedAnswer(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                        handleSubmitTyped();
+                      }
+                    }}
+                    rows={4}
+                    placeholder="Type the answer to grade — no microphone needed."
+                    className="w-full resize-y rounded-2xl border border-ink bg-white px-4 py-3 text-[15px] leading-relaxed placeholder-[var(--faint)] outline-none focus:bg-lime/10"
+                  />
+                  <div className="mt-3 flex items-center gap-4">
+                    <button
+                      onClick={handleSubmitTyped}
+                      disabled={isBusy || !typedAnswer.trim()}
+                      className="btn btn-dark px-6 py-3 text-[14px] disabled:cursor-not-allowed"
+                    >
+                      {isBusy ? "Evaluating…" : "Submit typed answer"}
+                    </button>
+                    <p className="text-xs text-[var(--muted)]">
+                      {typedAnswer.trim().split(/\s+/).filter(Boolean).length}{" "}
+                      words · scored as {typedWpm} WPM · ⌘↵ to submit
+                    </p>
+                  </div>
                 </div>
               )}
 

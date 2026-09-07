@@ -1,5 +1,10 @@
 import { parseLooseJson } from "./json";
-import { DIMENSIONS, parseScores, RubricScore } from "./rubric";
+import {
+  DIMENSIONS,
+  NEUTRAL_SCORE,
+  parseScores,
+  RubricScore,
+} from "./rubric";
 
 export type FillerHit = { word: string; count: number };
 
@@ -69,7 +74,7 @@ export function parseAnswerFeedback(
     fillerRate,
     scores: DIMENSIONS.map((d) => ({
       id: d.id,
-      score: 3,
+      score: NEUTRAL_SCORE,
       note: extractField(raw, d.id),
     })),
     tip: extractField(raw, "tip"),

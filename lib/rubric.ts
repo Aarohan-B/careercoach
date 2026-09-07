@@ -51,8 +51,13 @@ export const DIMENSIONS: {
   },
 ];
 
+/** Points per dimension. Five dimensions of 20 makes the total a clean 100. */
+export const MAX_DIMENSION_SCORE = 20;
+
+export const MAX_SCORE = DIMENSIONS.length * MAX_DIMENSION_SCORE;
+
+// One label per equal band of the 20-point scale: 1-4, 5-8, 9-12, 13-16, 17-20.
 export const SCORE_LABELS = [
-  "",
   "Missing",
   "Weak",
   "Adequate",
@@ -60,7 +65,12 @@ export const SCORE_LABELS = [
   "Exceptional",
 ];
 
-export const MAX_SCORE = DIMENSIONS.length * 5;
+const BAND_SIZE = MAX_DIMENSION_SCORE / SCORE_LABELS.length;
+
+export function scoreLabel(score: number) {
+  const band = Math.ceil(score / BAND_SIZE) - 1;
+  return SCORE_LABELS[Math.min(SCORE_LABELS.length - 1, Math.max(0, band))];
+}
 
 // Highest band whose percentage-of-maximum threshold the total clears.
 const GRADE_BANDS: [number, string][] = [
@@ -91,12 +101,17 @@ export function totalScore(scores: RubricScore[]) {
 /** The dimension list rendered for a prompt, with its 1 and 5 anchors. */
 export function rubricPromptBlock() {
   return DIMENSIONS.map(
-    (d) => `- "${d.id}" (${d.name}) — ${d.blurb}. A 1 means ${d.low}; a 5 means ${d.high}.`
+    (d) =>
+      `- "${d.id}" (${d.name}) — ${d.blurb}. A 1 means ${d.low}; a ${MAX_DIMENSION_SCORE} means ${d.high}.`
   ).join("\n");
 }
 
-export const SCORE_ANCHOR_LINE =
-  "Use the whole scale: 1 = Missing, 2 = Weak, 3 = Adequate, 4 = Strong, 5 = Exceptional.";
+export const SCORE_ANCHOR_LINE = `Use the whole ${MAX_DIMENSION_SCORE}-point scale, not just the round numbers: ${SCORE_LABELS.map(
+  (label, i) => `${i * BAND_SIZE + 1}-${(i + 1) * BAND_SIZE} = ${label}`
+).join(", ")}.`;
+
+/** Mid-Adequate — what an unreadable or truncated score falls back to. */
+export const NEUTRAL_SCORE = Math.round(MAX_DIMENSION_SCORE * 0.6);
 
 /** Coerce whatever the model returned into one score per dimension. */
 export function parseScores(raw: unknown): RubricScore[] {
@@ -106,7 +121,9 @@ export function parseScores(raw: unknown): RubricScore[] {
     const parsed = Math.round(Number(entry.score));
     return {
       id: d.id,
-      score: Number.isFinite(parsed) ? Math.min(5, Math.max(1, parsed)) : 3,
+      score: Number.isFinite(parsed)
+        ? Math.min(MAX_DIMENSION_SCORE, Math.max(1, parsed))
+        : NEUTRAL_SCORE,
       note: typeof entry.note === "string" ? entry.note : "",
     };
   });

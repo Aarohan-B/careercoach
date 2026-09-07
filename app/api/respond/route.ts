@@ -7,6 +7,7 @@ import {
 import { parseLooseJson } from "@/lib/json";
 import {
   gradeFromTotal,
+  MAX_DIMENSION_SCORE,
   MAX_SCORE,
   parseScores,
   rubricPromptBlock,
@@ -52,6 +53,11 @@ export async function POST(request: Request) {
   const formData = await request.formData();
 
   const audio = formData.get("audio");
+  // DEV ONLY (?dev=1 in the UI): a typed answer stands in for the recording so
+  // the flow can be tested without speaking. Delete with the dev panel.
+  const typed = formData.get("transcript");
+  const typedAnswer = typeof typed === "string" ? typed.trim() : "";
+
   const occupation = formData.get("occupation");
   const qCount = Number(formData.get("qCount"));
   const currentQuestion = formData.get("currentQuestion");
@@ -65,7 +71,7 @@ export async function POST(request: Request) {
     (formData.get("history") as string) || "[]"
   );
 
-  if (!(audio instanceof Blob) || audio.size === 0) {
+  if (!typedAnswer && (!(audio instanceof Blob) || audio.size === 0)) {
     return Response.json({ error: "No audio was recorded." }, { status: 400 });
   }
   if (typeof occupation !== "string" || typeof currentQuestion !== "string") {
@@ -73,7 +79,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const transcript = await transcribeAudio(audio);
+    const transcript = typedAnswer || (await transcribeAudio(audio as Blob));
     const wordCount = transcript.split(/\s+/).filter(Boolean).length;
     const wpm =
       durationSec > 0 ? Math.round((wordCount / durationSec) * 60) : 0;
@@ -93,7 +99,7 @@ Question: "${currentQuestion}"
 Answer transcript: "${transcript}"
 Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds (${wpm} WPM; the ideal range is 130-160). Filler words: ${fillerSummary}.
 
-Score this answer on each rubric dimension from 1 to 5:
+Score this answer on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
 ${SCORE_ANCHOR_LINE} Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
@@ -101,11 +107,11 @@ ${SCORE_ANCHOR_LINE} Judge the answer on its own merits — do not expect a spec
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every note under 25 words:
 {
   "scores": {
-    "relevance": { "score": 3, "note": "one sentence of evidence from the answer" },
-    "structure": { "score": 3, "note": "..." },
-    "specificity": { "score": 3, "note": "..." },
-    "depth": { "score": 3, "note": "..." },
-    "delivery": { "score": 3, "note": "..." }
+    "relevance": { "score": 12, "note": "one sentence of evidence from the answer" },
+    "structure": { "score": 12, "note": "..." },
+    "specificity": { "score": 12, "note": "..." },
+    "depth": { "score": 12, "note": "..." },
+    "delivery": { "score": 12, "note": "..." }
   },
   "tip": "one specific, actionable sentence the candidate could apply to the very next answer"
 }`,
@@ -130,7 +136,7 @@ ${JSON.stringify(turns, null, 2)}
 
 Measured delivery across the interview: ${avgWpm} WPM average (the ideal range is 130-160).
 
-Score the candidate overall on each rubric dimension from 1 to 5:
+Score the candidate overall on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
 ${SCORE_ANCHOR_LINE} Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
@@ -138,11 +144,11 @@ ${SCORE_ANCHOR_LINE} Judge the answers on their own merits — do not expect a s
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
   "scores": {
-    "relevance": { "score": 3, "note": "one sentence justifying this score, under 30 words" },
-    "structure": { "score": 3, "note": "..." },
-    "specificity": { "score": 3, "note": "..." },
-    "depth": { "score": 3, "note": "..." },
-    "delivery": { "score": 3, "note": "..." }
+    "relevance": { "score": 12, "note": "one sentence justifying this score, under 30 words" },
+    "structure": { "score": 12, "note": "..." },
+    "specificity": { "score": 12, "note": "..." },
+    "depth": { "score": 12, "note": "..." },
+    "delivery": { "score": 12, "note": "..." }
   },
   "summary": "2-3 sentences on the overall performance",
   "strengths": ["strength 1", "strength 2"],
