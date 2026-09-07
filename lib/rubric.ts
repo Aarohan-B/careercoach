@@ -13,6 +13,8 @@ export const DIMENSIONS: {
   blurb: string;
   low: string;
   high: string;
+  /** What earns at least the Strong band — an observable, checkable trigger. */
+  credit: string;
 }[] = [
   {
     id: "relevance",
@@ -20,6 +22,7 @@ export const DIMENSIONS: {
     blurb: "Answers the question that was actually asked",
     low: "drifts off-topic or answers a different question",
     high: "addresses every part of the question head-on",
+    credit: "it engages the question that was actually asked",
   },
   {
     id: "structure",
@@ -27,6 +30,7 @@ export const DIMENSIONS: {
     blurb: "Easy to follow from start to finish",
     low: "rambling, with no clear thread",
     high: "a clear opening, an ordered middle, and a definite close",
+    credit: "it has a beginning, a middle and an end you can follow on one listen",
   },
   {
     id: "specificity",
@@ -34,6 +38,7 @@ export const DIMENSIONS: {
     blurb: "Concrete detail instead of generalities",
     low: "only vague claims and platitudes",
     high: "named tools, real situations, numbers, and outcomes",
+    credit: "it names a real situation, tool, number or outcome",
   },
   {
     id: "depth",
@@ -41,6 +46,7 @@ export const DIMENSIONS: {
     blurb: "Command of the subject and its trade-offs",
     low: "surface-level, with no reasoning shown",
     high: "weighs trade-offs and explains the why behind choices",
+    credit: "it explains why a choice was made, or what the candidate took from it",
   },
   {
     id: "delivery",
@@ -48,6 +54,7 @@ export const DIMENSIONS: {
     blurb: "Pace, filler words, and concision",
     low: "hard to follow — filler-heavy or badly paced",
     high: "steady pace, minimal filler, no wasted words",
+    credit: "the pace is inside the ideal range and filler words are only occasional",
   },
 ];
 
@@ -102,13 +109,25 @@ export function totalScore(scores: RubricScore[]) {
 export function rubricPromptBlock() {
   return DIMENSIONS.map(
     (d) =>
-      `- "${d.id}" (${d.name}) — ${d.blurb}. A 1 means ${d.low}; a ${MAX_DIMENSION_SCORE} means ${d.high}.`
+      `- "${d.id}" (${d.name}) — ${d.blurb}. A 1 means ${d.low}; a ${MAX_DIMENSION_SCORE} means ${d.high}. Score at least ${
+        BAND_SIZE * 4
+      } when ${d.credit}.`
   ).join("\n");
 }
 
-export const SCORE_ANCHOR_LINE = `Use the whole ${MAX_DIMENSION_SCORE}-point scale, not just the round numbers: ${SCORE_LABELS.map(
-  (label, i) => `${i * BAND_SIZE + 1}-${(i + 1) * BAND_SIZE} = ${label}`
-).join(", ")}.`;
+const bandRange = (i: number) => `${i * BAND_SIZE + 1}-${(i + 1) * BAND_SIZE}`;
+
+export const SCORE_CALIBRATION = `Use the whole ${MAX_DIMENSION_SCORE}-point scale, not just the round numbers: ${SCORE_LABELS.map(
+  (label, i) => `${bandRange(i)} = ${label}`
+).join(", ")}.
+
+Calibrate generously — you are coaching this candidate, not screening them out. An answer that does what the question asked, with a real example behind it, belongs in the ${SCORE_LABELS[3]} band (${bandRange(
+  3
+)}) at minimum; ${SCORE_LABELS[4]} (${bandRange(
+  4
+)}) is for an answer that does it well, not one that is flawless. Reserve ${bandRange(
+  1
+)} and below for a specific, nameable deficiency you can point to in your note, and the bottom band for an answer that is missing or off-topic. Credit what the answer actually does rather than deducting for an ideal it did not happen to match, and when torn between two scores, give the higher one.`;
 
 /** Mid-Adequate — what an unreadable or truncated score falls back to. */
 export const NEUTRAL_SCORE = Math.round(MAX_DIMENSION_SCORE * 0.6);

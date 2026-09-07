@@ -12,7 +12,7 @@ import {
   parseScores,
   rubricPromptBlock,
   RubricScore,
-  SCORE_ANCHOR_LINE,
+  SCORE_CALIBRATION,
   totalScore,
 } from "@/lib/rubric";
 
@@ -102,7 +102,7 @@ Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds ($
 Score this answer on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
-${SCORE_ANCHOR_LINE} Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
+${SCORE_CALIBRATION} Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every note under 25 words:
 {
@@ -139,7 +139,7 @@ Measured delivery across the interview: ${avgWpm} WPM average (the ideal range i
 Score the candidate overall on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
-${SCORE_ANCHOR_LINE} Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
+${SCORE_CALIBRATION} Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
