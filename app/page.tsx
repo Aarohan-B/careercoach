@@ -3,6 +3,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnswerFeedback } from "@/lib/feedback";
 import {
+  MODES,
+  PINPOINT_TAKES,
+  READ_SECONDS,
+  scoresEachAnswer,
+  type Mode,
+} from "@/lib/modes";
+import {
   DIMENSIONS,
   MAX_DIMENSION_SCORE,
   MAX_SCORE,
@@ -12,10 +19,13 @@ import {
   type RubricScore,
 } from "@/lib/rubric";
 
+type Probe = { id: RubricScore["id"]; name: string };
 type Turn = {
   question: string;
   answer: string;
   wpm: number;
+  take?: number;
+  probe?: Probe | null;
   feedback?: AnswerFeedback;
 };
 type Report = {
@@ -27,7 +37,7 @@ type Report = {
   improvements: string[];
 };
 type Stage = "setup" | "interview" | "complete";
-type Mode = "basic" | "detailed" | "fast";
+type QuestionSource = "generate" | "own";
 
 const DEFAULT_QUESTIONS = 5;
 const MIN_QUESTIONS = 1;
@@ -35,7 +45,6 @@ const MAX_QUESTIONS = 10;
 const WPM_SCALE_MAX = 220;
 const IDEAL_WPM_MIN = 130;
 const IDEAL_WPM_MAX = 160;
-const READ_SECONDS = 5;
 
 // DEV ONLY (?dev=1): read the URL flag without a hydration mismatch — the
 // server snapshot is false, the client re-reads immediately after hydrating.
@@ -101,37 +110,69 @@ function ScoreRow({
   );
 }
 
-const MODES: {
-  id: Mode;
-  name: string;
-  tagline: string;
-  meta: string;
-  description: string;
-}[] = [
-  {
-    id: "basic",
-    name: "Basic",
-    tagline: "Take your time",
-    meta: "Untimed · manual submit",
-    description:
-      "Record at your own pace. Stop whenever you like and re-record as many times as you want before submitting. Feedback arrives once at the end.",
-  },
-  {
-    id: "detailed",
-    name: "Detailed",
-    tagline: "Coaching every turn",
-    meta: "Scored after every answer",
-    description:
-      `Everything in Basic, plus all ${DIMENSIONS.length} rubric areas scored after each answer — relevance, structure, impact, ownership, delivery and more — so you can fix the weak ones on the next question.`,
-  },
-  {
-    id: "fast",
-    name: "Fast-paced",
-    tagline: "Think on your feet",
-    meta: `${READ_SECONDS}s read · auto-submit`,
-    description: `${READ_SECONDS} seconds to read the question, then recording starts on its own and your answer submits the moment you stop — no re-records, no overthinking.`,
-  },
-];
+const signedDelta = (n: number) => (n > 0 ? `+${n}` : n < 0 ? String(n) : "\u00b10");
+
+/** Pinpoint's payoff: every dimension's first take beside its last. */
+function TakeComparison({
+  first,
+  last,
+}: {
+  first: RubricScore[];
+  last: RubricScore[];
+}) {
+  const before = totalScore(first);
+  const after = totalScore(last);
+  const delta = after - before;
+
+  return (
+    <div className="rounded-[28px] border border-ink bg-white p-6">
+      <div className="mb-5 flex items-center justify-between gap-3">
+        <span className="mark inline-block text-[15px] font-bold">
+          Take 1 &rarr; Take {PINPOINT_TAKES}
+        </span>
+        <span
+          className={`rounded-full border border-ink px-3 py-1 text-[11px] font-bold tabular-nums ${
+            delta > 0 ? "bg-lime" : "bg-grey"
+          }`}
+        >
+          {before} &rarr; {after} · {signedDelta(delta)}
+        </span>
+      </div>
+      <div className="flex flex-col gap-2">
+        {last.map((score, i) => {
+          const was = first[i]?.score ?? 0;
+          const moved = score.score - was;
+          return (
+            <div
+              key={score.id}
+              className="flex items-center gap-3 border-b border-ink/10 pb-2 last:border-0 last:pb-0"
+            >
+              <p className="w-[116px] shrink-0 text-[13px] font-bold">
+                {dimensionName(score.id)}
+              </p>
+              <p className="flex-1 text-[13px] tabular-nums text-[var(--muted)]">
+                {was} &rarr;{" "}
+                <span className="font-bold text-ink">{score.score}</span>/
+                {MAX_DIMENSION_SCORE}
+              </p>
+              <span
+                className={`w-12 shrink-0 rounded-md border border-ink px-2 py-0.5 text-center text-[11px] font-bold tabular-nums ${
+                  moved > 0
+                    ? "bg-lime"
+                    : moved < 0
+                      ? "bg-ink text-white"
+                      : "bg-grey"
+                }`}
+              >
+                {signedDelta(moved)}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -144,6 +185,15 @@ export default function Home() {
   const [currentQuestion, setCurrentQuestion] = useState("");
   const [history, setHistory] = useState<Turn[]>([]);
   const [report, setReport] = useState<Report | null>(null);
+
+  // Pinpoint Practice: which attempt at the one question, and where it came from.
+  const [take, setTake] = useState(1);
+  const [questionSource, setQuestionSource] =
+    useState<QuestionSource>("generate");
+  const [ownQuestion, setOwnQuestion] = useState("");
+  // Pressure: the area the current question is chasing, and the thread's depth.
+  const [probe, setProbe] = useState<Probe | null>(null);
+  const [probeDepth, setProbeDepth] = useState(0);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -174,9 +224,30 @@ export default function Home() {
 
   const lastTurn = history.length > 0 ? history[history.length - 1] : null;
 
+  const isPinpoint = mode === "pinpoint";
+  const isPressure = mode === "pressure";
+  // Pinpoint drills a single question, so its progress is takes, not questions.
+  const askedQuestions = isPinpoint ? 1 : totalQuestions;
+  const progressSteps = isPinpoint ? PINPOINT_TAKES : totalQuestions;
+  const progressIndex = isPinpoint ? take - 1 : qCount - 1;
+  const pinpointQuestionReady =
+    !isPinpoint || questionSource === "generate" || ownQuestion.trim() !== "";
+
   async function handleStart() {
-    if (!occupation.trim()) return;
+    if (!occupation.trim() || !pinpointQuestionReady) return;
     setError("");
+    setTake(1);
+    setProbe(null);
+    setProbeDepth(0);
+
+    // An imported question needs no model call — open the drill on it directly.
+    if (isPinpoint && questionSource === "own") {
+      setCurrentQuestion(ownQuestion.trim());
+      setQCount(1);
+      setStage("interview");
+      return;
+    }
+
     setIsBusy(true);
     try {
       const res = await fetch("/api/start", {
@@ -281,7 +352,9 @@ export default function Home() {
       formData.append("currentQuestion", currentQuestion);
       formData.append("history", JSON.stringify(history));
       formData.append("mode", mode);
-      formData.append("totalQuestions", String(totalQuestions));
+      formData.append("totalQuestions", String(askedQuestions));
+      formData.append("take", String(take));
+      formData.append("probeDepth", String(probeDepth));
 
       const res = await fetch("/api/respond", { method: "POST", body: formData });
       const data = await res.json();
@@ -296,6 +369,9 @@ export default function Home() {
       } else {
         setCurrentQuestion(data.nextQuestion);
         setQCount(data.nextQCount);
+        setTake(data.nextTake ?? 1);
+        setProbe(data.probe ?? null);
+        setProbeDepth(data.nextProbeDepth ?? 0);
         if (mode === "fast" && !devMode) setCountdown(READ_SECONDS);
       }
     } catch (err) {
@@ -315,6 +391,9 @@ export default function Home() {
     setRecordedBlob(null);
     setCountdown(0);
     setElapsed(0);
+    setTake(1);
+    setProbe(null);
+    setProbeDepth(0);
     autoSubmitRef.current = false;
     setError("");
   }
@@ -405,6 +484,18 @@ export default function Home() {
   }
 
   const gradePct = report ? (report.total / MAX_SCORE) * 100 : 0;
+
+  // Both takes have to have been scored for a comparison to mean anything; a
+  // truncated feedback call on either one leaves the card out rather than
+  // charting a fallback score as if it were a measurement.
+  const scoredTakes = history.filter((t) => t.feedback);
+  const takeComparison =
+    isPinpoint && scoredTakes.length >= PINPOINT_TAKES
+      ? {
+          first: scoredTakes[0].feedback!.scores,
+          last: scoredTakes[scoredTakes.length - 1].feedback!.scores,
+        }
+      : null;
 
   return (
     <div className="flex min-h-screen flex-col bg-white p-4 sm:p-6">
@@ -525,13 +616,53 @@ export default function Home() {
                 />
                 <button
                   onClick={handleStart}
-                  disabled={isBusy || !occupation.trim()}
+                  disabled={isBusy || !occupation.trim() || !pinpointQuestionReady}
                   className="btn btn-dark shrink-0 px-7 py-4 text-[15px] disabled:cursor-not-allowed"
                 >
                   {isBusy ? "Preparing…" : "Start Interview"}
                 </button>
               </div>
 
+              {isPinpoint ? (
+                <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4">
+                  <div>
+                    <p className="text-[15px] font-bold">Which question?</p>
+                    <p className="mt-0.5 text-xs text-[var(--muted)]">
+                      You get {PINPOINT_TAKES} takes at it
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-3 sm:flex-row">
+                    {(
+                      [
+                        ["generate", "Generate one for me"],
+                        ["own", "Use my own question"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        onClick={() => setQuestionSource(id)}
+                        aria-pressed={questionSource === id}
+                        className={`flex-1 cursor-pointer rounded-[14px] border border-ink px-4 py-3 text-[13px] font-bold transition-colors ${
+                          questionSource === id
+                            ? "bg-lime"
+                            : "bg-white hover:bg-lime/30"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {questionSource === "own" && (
+                    <textarea
+                      rows={3}
+                      className="w-full resize-none rounded-[14px] border border-ink bg-white px-5 py-4 text-[15px] leading-relaxed placeholder-[var(--faint)] outline-none focus:bg-lime/20"
+                      placeholder="Paste the question you want to drill — e.g. Tell me about a time you disagreed with your manager."
+                      value={ownQuestion}
+                      onChange={(e) => setOwnQuestion(e.target.value)}
+                    />
+                  )}
+                </div>
+              ) : (
               <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <p className="text-[15px] font-bold">How many questions?</p>
@@ -568,10 +699,13 @@ export default function Home() {
                   </button>
                 </div>
               </div>
+              )}
 
               <div className="grid grid-cols-3 gap-4">
                 {[
-                  [pad(totalQuestions), "Questions"],
+                  isPinpoint
+                    ? [pad(PINPOINT_TAKES), "Takes"]
+                    : [pad(totalQuestions), "Questions"],
                   ["AI", "Interviewer"],
                   ["WPM", "Pace tracked"],
                 ].map(([big, small]) => (
@@ -591,13 +725,13 @@ export default function Home() {
             <div className="flex flex-col gap-6">
               <div>
                 <div className="mb-3 flex gap-2">
-                  {Array.from({ length: totalQuestions }).map((_, i) => (
+                  {Array.from({ length: progressSteps }).map((_, i) => (
                     <div
                       key={i}
                       className={`h-2.5 flex-1 rounded-full border border-ink transition-all duration-500 ${
-                        i < qCount - 1
+                        i < progressIndex
                           ? "bg-ink"
-                          : i === qCount - 1
+                          : i === progressIndex
                             ? "breathe bg-lime"
                             : "bg-grey"
                       }`}
@@ -605,27 +739,35 @@ export default function Home() {
                   ))}
                 </div>
                 <p className="label">
-                  Question {pad(qCount)} of {pad(totalQuestions)}
+                  {isPinpoint
+                    ? `Take ${pad(take)} of ${pad(PINPOINT_TAKES)}`
+                    : `Question ${pad(qCount)} of ${pad(totalQuestions)}`}
                 </p>
               </div>
 
               <div
-                key={qCount}
+                key={`${qCount}-${take}`}
                 className="rise rounded-[28px] border border-ink bg-ink p-7"
               >
                 <p className="mb-3 text-[11px] font-bold tracking-wider text-lime uppercase">
-                  The interviewer asks
+                  {isPressure && probe
+                    ? `Digging in · ${probe.name}`
+                    : isPinpoint && take > 1
+                      ? `Take ${take} · same question, with the coaching above`
+                      : "The interviewer asks"}
                 </p>
                 <p className="max-w-4xl text-xl leading-snug font-medium text-white sm:text-[30px]">
                   {currentQuestion}
                 </p>
               </div>
 
-              {mode === "detailed" && lastTurn?.feedback && (
+              {scoresEachAnswer(mode) && lastTurn?.feedback && (
                 <div className="rise rounded-[28px] border border-ink bg-lime p-6">
                   <div className="mb-4 flex items-center justify-between">
                     <p className="text-[11px] font-bold tracking-wider uppercase">
-                      Scored answer {pad(qCount - 1)}
+                      {isPinpoint
+                        ? `Take ${pad(take - 1)} scored`
+                        : `Scored answer ${pad(qCount - 1)}`}
                     </p>
                     <span className="flex gap-2">
                       <span className="rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold">
@@ -678,7 +820,7 @@ export default function Home() {
                 </div>
               )}
 
-              {mode !== "detailed" && lastTurn && (
+              {!scoresEachAnswer(mode) && lastTurn && (
                 <div className="rounded-[28px] border border-ink bg-grey px-6 py-5">
                   <div className="mb-2 flex items-center justify-between">
                     <p className="label">Previous answer</p>
@@ -832,8 +974,10 @@ export default function Home() {
                     <span className="mark">{occupation}</span>
                   </h2>
                   <p className="mt-2 text-sm text-[var(--muted)]">
-                    {totalQuestions} question{totalQuestions === 1 ? "" : "s"} ·{" "}
-                    {activeMode.name} mode · {avgWpm} WPM average
+                    {isPinpoint
+                      ? `${PINPOINT_TAKES} takes · one question`
+                      : `${totalQuestions} question${totalQuestions === 1 ? "" : "s"}`}{" "}
+                    · {activeMode.name} mode · {avgWpm} WPM average
                   </p>
                 </div>
               </div>
@@ -875,10 +1019,17 @@ export default function Home() {
                 </div>
               </div>
 
+              {isPinpoint && takeComparison && (
+                <TakeComparison
+                  first={takeComparison.first}
+                  last={takeComparison.last}
+                />
+              )}
+
               <div className="rounded-[28px] border border-ink bg-white p-6">
                 <div className="mb-5 flex items-center justify-between">
                   <span className="mark inline-block text-[15px] font-bold">
-                    Rubric
+                    {isPinpoint ? `Final take · take ${PINPOINT_TAKES}` : "Rubric"}
                   </span>
                   <span className="rounded-full border border-ink bg-grey px-3 py-1 text-[11px] font-bold">
                     {report.total}/{MAX_SCORE}
@@ -930,9 +1081,11 @@ export default function Home() {
                 </div>
               </div>
 
-              {mode === "detailed" && (
+              {scoresEachAnswer(mode) && (
                 <div className="flex flex-col gap-3">
-                  <p className="label mb-1">Answer by answer</p>
+                  <p className="label mb-1">
+                    {isPinpoint ? "Take by take" : "Answer by answer"}
+                  </p>
                   {history.map((turn, i) => (
                     <details
                       key={i}
@@ -943,8 +1096,15 @@ export default function Home() {
                           {pad(i + 1)}
                         </span>
                         <span className="flex-1 text-sm font-medium">
-                          {turn.question}
+                          {isPinpoint
+                            ? `Take ${i + 1} of ${PINPOINT_TAKES}`
+                            : turn.question}
                         </span>
+                        {turn.probe && (
+                          <span className="hidden shrink-0 rounded-md border border-ink bg-white px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase sm:inline">
+                            pressed {turn.probe.name}
+                          </span>
+                        )}
                         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-ink bg-white text-sm transition-transform group-open:rotate-90">
                           ›
                         </span>

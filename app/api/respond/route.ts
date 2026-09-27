@@ -1,4 +1,9 @@
-import { chatComplete, describeHfError, transcribeAudio } from "@/lib/hf";
+import {
+  chatComplete,
+  describeHfError,
+  stripWrappingQuotes,
+  transcribeAudio,
+} from "@/lib/hf";
 import {
   AnswerFeedback,
   countFillers,
@@ -6,21 +11,32 @@ import {
 } from "@/lib/feedback";
 import { parseLooseJson } from "@/lib/json";
 import {
+  MAX_PROBE_DEPTH,
+  parseMode,
+  PINPOINT_TAKES,
+  scoresEachAnswer,
+  wantsShortQuestions,
+} from "@/lib/modes";
+import {
   gradeFromTotal,
   MAX_DIMENSION_SCORE,
   MAX_SCORE,
   parseScores,
+  Probe,
   rubricPromptBlock,
   RubricScore,
   scoresJsonShape,
   SCORE_CALIBRATION,
   totalScore,
+  weakestProbe,
 } from "@/lib/rubric";
 
 type Turn = {
   question: string;
   answer: string;
   wpm: number;
+  take?: number;
+  probe?: { id: string; name: string } | null;
   feedback?: AnswerFeedback;
 };
 type Report = {
@@ -63,11 +79,15 @@ export async function POST(request: Request) {
   const qCount = Number(formData.get("qCount"));
   const currentQuestion = formData.get("currentQuestion");
   const durationSec = Number(formData.get("durationSec"));
-  const mode = String(formData.get("mode") || "basic");
+  const mode = parseMode(formData.get("mode"));
   const totalQuestions = Math.min(
     10,
     Math.max(1, Number(formData.get("totalQuestions")) || 5)
   );
+  // Pinpoint Practice: which attempt at the one question this is.
+  const take = Math.max(1, Number(formData.get("take")) || 1);
+  // Pressure: how many follow-ups the current thread has already spent.
+  const probeDepth = Math.max(0, Number(formData.get("probeDepth")) || 0);
   const history: Turn[] = JSON.parse(
     (formData.get("history") as string) || "[]"
   );
@@ -78,6 +98,9 @@ export async function POST(request: Request) {
   if (typeof occupation !== "string" || typeof currentQuestion !== "string") {
     return Response.json({ error: "Missing interview context." }, { status: 400 });
   }
+
+  const isPinpoint = mode === "pinpoint";
+  const isPressure = mode === "pressure";
 
   try {
     const transcript = typedAnswer || (await transcribeAudio(audio as Blob));
@@ -91,15 +114,22 @@ export async function POST(request: Request) {
         ? `${fillers.map((f) => `${f.word} x${f.count}`).join(", ")} (${fillerRate}% of words)`
         : "none";
 
-    const feedbackPromise =
-      mode === "detailed"
-        ? chatComplete(
-            `You are an interview coach scoring ONE answer from a candidate for the role: '${occupation}'.
+    // Pinpoint's second take is answering the same question again, with the
+    // first take's coaching in hand — say so, or the scorer reads the repeat as
+    // a candidate who ignored the question.
+    const retryContext =
+      isPinpoint && take > 1
+        ? `\nThis is take ${take} of ${PINPOINT_TAKES} at the same question: the candidate has already answered it once, read your coaching, and is trying again. Score this attempt on its own, not against the earlier one.\n`
+        : "";
+
+    const feedbackPromise = scoresEachAnswer(mode)
+      ? chatComplete(
+          `You are an interview coach scoring ONE answer from a candidate for the role: '${occupation}'.
 
 Question: "${currentQuestion}"
 Answer transcript: "${transcript}"
 Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds (${wpm} WPM; the ideal range is 130-160). Filler words: ${fillerSummary}.
-
+${retryContext}
 Score this answer on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
@@ -110,26 +140,50 @@ Respond with ONLY a single valid JSON object — no markdown code fences, no com
 ${scoresJsonShape("one sentence of evidence from the answer")},
   "tip": "one specific, actionable sentence the candidate could apply to the very next answer"
 }`,
-            1200
-          )
-        : null;
+          1200
+        )
+      : null;
 
-    if (qCount >= totalQuestions) {
+    const finished = isPinpoint ? take >= PINPOINT_TAKES : qCount >= totalQuestions;
+
+    if (finished) {
       const turns = [
         ...history,
-        { question: currentQuestion, answer: transcript, wpm },
+        { question: currentQuestion, answer: transcript, wpm, take },
       ];
       const avgWpm = Math.round(
         turns.reduce((sum, t) => sum + t.wpm, 0) / turns.length
       );
 
+      // Pinpoint is one question answered twice, so the transcript is labelled
+      // by take and the grade belongs to the final attempt. Every other mode is
+      // graded across the whole interview.
+      const transcriptBlock = isPinpoint
+        ? turns
+            .map(
+              (t, i) =>
+                `Take ${t.take ?? i + 1} (${i === 0 ? "first attempt" : "after coaching"}), ${t.wpm} WPM: "${t.answer}"`
+            )
+            .join("\n\n")
+        : JSON.stringify(turns, null, 2);
+
       const reportPrompt = `You are an expert interviewer scoring a candidate for the role: '${occupation}'.
 
-Here is the full interview (question, candidate answer, and speaking pace in WPM):
+${
+  isPinpoint
+    ? `The candidate drilled a single question, answering it ${turns.length} times with coaching in between.
 
-${JSON.stringify(turns, null, 2)}
+Question: "${currentQuestion}"
 
-Measured delivery across the interview: ${avgWpm} WPM average (the ideal range is 130-160).
+${transcriptBlock}
+
+Score the FINAL take — that is the answer they would give in a real interview now. Use the earlier take only to describe what changed.`
+    : `Here is the full interview (question, candidate answer, and speaking pace in WPM):
+
+${transcriptBlock}`
+}
+
+Measured delivery across the ${isPinpoint ? "takes" : "interview"}: ${avgWpm} WPM average (the ideal range is 130-160).
 
 Score the candidate overall on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
@@ -139,7 +193,11 @@ ${SCORE_CALIBRATION} Judge the answers on their own merits — do not expect a s
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
 ${scoresJsonShape("one sentence justifying this score, under 30 words")},
-  "summary": "2-3 sentences on the overall performance",
+  "summary": "${
+    isPinpoint
+      ? "2-3 sentences on the final take and what improved between the takes"
+      : "2-3 sentences on the overall performance"
+  }",
   "strengths": ["strength 1", "strength 2"],
   "improvements": ["area to improve 1", "area to improve 2"]
 }
@@ -162,30 +220,105 @@ Do not include a letter grade — it is calculated from your scores out of ${MAX
         feedback,
         history: [
           ...history,
-          { question: currentQuestion, answer: transcript, wpm, feedback },
+          { question: currentQuestion, answer: transcript, wpm, take, feedback },
         ],
         report: parseReport(rawReport),
       });
     }
 
+    // Pinpoint hands the same question back for the next take, so there is no
+    // question to generate — only the coaching to wait for.
+    if (isPinpoint) {
+      const rawFeedback = await feedbackPromise;
+      const feedback = rawFeedback
+        ? parseAnswerFeedback(rawFeedback, fillers, fillerRate)
+        : undefined;
+
+      return Response.json({
+        done: false,
+        transcript,
+        wpm,
+        feedback,
+        history: [
+          ...history,
+          { question: currentQuestion, answer: transcript, wpm, take, feedback },
+        ],
+        nextQuestion: currentQuestion,
+        nextQCount: qCount,
+        nextTake: take + 1,
+      });
+    }
+
     const nextQCount = qCount + 1;
-    const nextQPrompt = `You are a hiring manager interviewing a candidate for a '${occupation}' role.
+    const shortQuestion = wantsShortQuestions(mode)
+      ? " This is a rapid-fire round — keep the question under 20 words so it can be read in a few seconds."
+      : "";
+
+    const freshQuestionPrompt = (answer: string) =>
+      `You are a hiring manager interviewing a candidate for a '${occupation}' role.
 
 Question asked: "${currentQuestion}"
-Candidate answer: "${transcript}"
+Candidate answer: "${answer}"
 
-Generate Question ${nextQCount} of ${totalQuestions}. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.${
-      mode === "fast"
-        ? " This is a rapid-fire round — keep the question under 20 words so it can be read in a few seconds."
-        : ""
-    }
+Generate Question ${nextQCount} of ${totalQuestions}. Build naturally upon their previous answer or move to a new relevant topic. Make it a concise, single question.${shortQuestion}
 
 Respond with only the question text itself — no preamble, labels, restating the candidate's answer, or commentary.`;
 
-    const [nextQuestion, rawFeedback] = await Promise.all([
-      chatComplete(nextQPrompt, 200),
+    // Pressure mode aims the follow-up at the weakest area of the answer, so
+    // the question has to wait on the scores instead of running beside them.
+    if (isPressure) {
+      const rawFeedback = await feedbackPromise;
+      const feedback = rawFeedback
+        ? parseAnswerFeedback(rawFeedback, fillers, fillerRate)
+        : undefined;
+
+      const probe: Probe | null =
+        feedback && probeDepth < MAX_PROBE_DEPTH
+          ? weakestProbe(feedback.scores)
+          : null;
+
+      const probePrompt = probe
+        ? `You are a hiring manager interviewing a candidate for a '${occupation}' role, and you are not satisfied with the answer you just got.
+
+Question you asked: "${currentQuestion}"
+Candidate answer: "${transcript}"
+
+The answer was weakest on ${probe.name}. Ask ONE follow-up question on the same topic that presses them to ${probe.probe}. Refer to something concrete they actually said, so it reads as a real interviewer digging rather than a new question. Stay courteous but do not let the gap slide, and do not tell them which area they scored poorly on.
+
+Respond with only the question text itself — no preamble, labels, or commentary.`
+        : freshQuestionPrompt(transcript);
+
+      const nextQuestion = stripWrappingQuotes(
+        await chatComplete(probePrompt, 200)
+      );
+
+      return Response.json({
+        done: false,
+        transcript,
+        wpm,
+        feedback,
+        history: [
+          ...history,
+          {
+            question: currentQuestion,
+            answer: transcript,
+            wpm,
+            probe: probe && { id: probe.id, name: probe.name },
+            feedback,
+          },
+        ],
+        nextQuestion,
+        nextQCount,
+        probe: probe && { id: probe.id, name: probe.name },
+        nextProbeDepth: probe ? probeDepth + 1 : 0,
+      });
+    }
+
+    const [rawNextQuestion, rawFeedback] = await Promise.all([
+      chatComplete(freshQuestionPrompt(transcript), 200),
       feedbackPromise,
     ]);
+    const nextQuestion = stripWrappingQuotes(rawNextQuestion);
 
     const feedback = rawFeedback
       ? parseAnswerFeedback(rawFeedback, fillers, fillerRate)

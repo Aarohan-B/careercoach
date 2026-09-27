@@ -28,6 +28,16 @@ export async function chatComplete(prompt: string, maxTokens: number) {
 }
 
 /**
+ * Models wrap a one-line answer in quotes even when told not to, and left in
+ * they render as part of the question the candidate is asked.
+ */
+export function stripWrappingQuotes(text: string) {
+  const trimmed = text.trim();
+  const match = trimmed.match(/^["\u201c']([\s\S]*)["\u201d']$/);
+  return match ? match[1].trim() : trimmed;
+}
+
+/**
  * The ASR provider allow-lists content types, and browsers disagree on what
  * they put in Blob.type — iOS Safari records "audio/mp4", which the provider
  * rejects outright even though those same bytes transcribe fine as the
