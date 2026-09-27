@@ -47,8 +47,8 @@ const devFlagOnServer = () => false;
 const dimensionName = (id: RubricScore["id"]) =>
   DIMENSIONS.find((d) => d.id === id)?.name ?? id;
 
-// The meter keeps five segments — one per label band — so each is worth four
-// of the twenty points and the last filled one can sit part-way.
+// The meter keeps five segments — one per label band — so each is worth two
+// of the ten points and the last filled one can sit part-way.
 const SEGMENT_POINTS = MAX_DIMENSION_SCORE / SCORE_LABELS.length;
 
 /** One rubric line: name, 5 segments filled to the score, and the note. */
@@ -62,7 +62,7 @@ function ScoreRow({
   return (
     <div>
       <div className="flex items-center gap-3">
-        <p className="w-[92px] shrink-0 text-[13px] font-bold">
+        <p className="w-[116px] shrink-0 text-[13px] font-bold">
           {dimensionName(score.id)}
         </p>
         <div className="flex flex-1 gap-1">
@@ -93,7 +93,7 @@ function ScoreRow({
         </p>
       </div>
       {score.note && (
-        <p className="mt-1.5 pl-[104px] text-[13px] leading-relaxed text-[var(--muted)]">
+        <p className="mt-1.5 pl-[128px] text-[13px] leading-relaxed text-[var(--muted)]">
           {score.note}
         </p>
       )}
@@ -122,7 +122,7 @@ const MODES: {
     tagline: "Coaching every turn",
     meta: "Scored after every answer",
     description:
-      "Everything in Basic, plus the full rubric scored after each answer — relevance, structure, specificity, depth and delivery — so you can fix the weak one on the next question.",
+      `Everything in Basic, plus all ${DIMENSIONS.length} rubric areas scored after each answer — relevance, structure, impact, ownership, delivery and more — so you can fix the weak ones on the next question.`,
   },
   {
     id: "fast",

@@ -12,6 +12,7 @@ import {
   parseScores,
   rubricPromptBlock,
   RubricScore,
+  scoresJsonShape,
   SCORE_CALIBRATION,
   totalScore,
 } from "@/lib/rubric";
@@ -106,16 +107,10 @@ ${SCORE_CALIBRATION} Judge the answer on its own merits — do not expect a spec
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every note under 25 words:
 {
-  "scores": {
-    "relevance": { "score": 12, "note": "one sentence of evidence from the answer" },
-    "structure": { "score": 12, "note": "..." },
-    "specificity": { "score": 12, "note": "..." },
-    "depth": { "score": 12, "note": "..." },
-    "delivery": { "score": 12, "note": "..." }
-  },
+${scoresJsonShape("one sentence of evidence from the answer")},
   "tip": "one specific, actionable sentence the candidate could apply to the very next answer"
 }`,
-            800
+            1200
           )
         : null;
 
@@ -143,13 +138,7 @@ ${SCORE_CALIBRATION} Judge the answers on their own merits — do not expect a s
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
-  "scores": {
-    "relevance": { "score": 12, "note": "one sentence justifying this score, under 30 words" },
-    "structure": { "score": 12, "note": "..." },
-    "specificity": { "score": 12, "note": "..." },
-    "depth": { "score": 12, "note": "..." },
-    "delivery": { "score": 12, "note": "..." }
-  },
+${scoresJsonShape("one sentence justifying this score, under 30 words")},
   "summary": "2-3 sentences on the overall performance",
   "strengths": ["strength 1", "strength 2"],
   "improvements": ["area to improve 1", "area to improve 2"]
@@ -158,7 +147,7 @@ Respond with ONLY a single valid JSON object — no markdown code fences, no com
 Do not include a letter grade — it is calculated from your scores out of ${MAX_SCORE}.`;
 
       const [rawReport, rawFeedback] = await Promise.all([
-        chatComplete(reportPrompt, 1100),
+        chatComplete(reportPrompt, 1600),
         feedbackPromise,
       ]);
 

@@ -3,6 +3,11 @@ export type DimensionId =
   | "structure"
   | "specificity"
   | "depth"
+  | "impact"
+  | "ownership"
+  | "roleFit"
+  | "reflection"
+  | "communication"
   | "delivery";
 
 export type RubricScore = { id: DimensionId; score: number; note: string };
@@ -49,21 +54,61 @@ export const DIMENSIONS: {
     credit: "it explains why a choice was made, or what the candidate took from it",
   },
   {
+    id: "impact",
+    name: "Impact",
+    blurb: "Shows what the work actually changed",
+    low: "describes activity with no result attached",
+    high: "lands on a clear outcome, ideally measured",
+    credit: "it says how things ended up, not just what was attempted",
+  },
+  {
+    id: "ownership",
+    name: "Ownership",
+    blurb: "Makes the candidate's own contribution clear",
+    low: "hides behind \"we\" so their part is unclear",
+    high: "states exactly what they decided, built or drove",
+    credit: "you can tell which part of the work was theirs",
+  },
+  {
+    id: "roleFit",
+    name: "Role fit",
+    blurb: "Connects the experience to this role",
+    low: "leaves the relevance to this job unstated",
+    high: "ties the example directly to what this role needs",
+    credit: "it draws a line from the example to the job being discussed",
+  },
+  {
+    id: "reflection",
+    name: "Reflection",
+    blurb: "Self-awareness about what worked and what did not",
+    low: "no sense of what they would change",
+    high: "names a lesson, a mistake, or a different approach next time",
+    credit: "it acknowledges a limit, a lesson or something they would do differently",
+  },
+  {
+    id: "communication",
+    name: "Communication",
+    blurb: "Plain, concise wording a listener can absorb",
+    low: "jargon-heavy or padded with wasted words",
+    high: "clear language, right level of detail, no filler sentences",
+    credit: "the wording is clear on first hearing and gets to the point",
+  },
+  {
     id: "delivery",
     name: "Delivery",
-    blurb: "Pace, filler words, and concision",
+    blurb: "Speaking pace and filler words",
     low: "hard to follow — filler-heavy or badly paced",
-    high: "steady pace, minimal filler, no wasted words",
+    high: "steady pace inside the ideal range, minimal filler",
     credit: "the pace is inside the ideal range and filler words are only occasional",
   },
 ];
 
-/** Points per dimension. Five dimensions of 20 makes the total a clean 100. */
-export const MAX_DIMENSION_SCORE = 20;
+/** Points per dimension. Ten dimensions of 10 makes the total a clean 100. */
+export const MAX_DIMENSION_SCORE = 10;
 
 export const MAX_SCORE = DIMENSIONS.length * MAX_DIMENSION_SCORE;
 
-// One label per equal band of the 20-point scale: 1-4, 5-8, 9-12, 13-16, 17-20.
+// One label per equal band of the 10-point scale: 1-2, 3-4, 5-6, 7-8, 9-10.
 export const SCORE_LABELS = [
   "Missing",
   "Weak",
@@ -105,19 +150,34 @@ export function totalScore(scores: RubricScore[]) {
   return scores.reduce((sum, s) => sum + s.score, 0);
 }
 
-/** The dimension list rendered for a prompt, with its 1 and 5 anchors. */
+/** The dimension list rendered for a prompt, with its low and high anchors. */
 export function rubricPromptBlock() {
   return DIMENSIONS.map(
     (d) =>
       `- "${d.id}" (${d.name}) — ${d.blurb}. A 1 means ${d.low}; a ${MAX_DIMENSION_SCORE} means ${d.high}. Score at least ${
-        BAND_SIZE * 4
+        STRONG_BAND_FLOOR
       } when ${d.credit}.`
   ).join("\n");
 }
 
+/** Lowest score inside the Strong band — the floor the credit triggers earn. */
+const STRONG_BAND_FLOOR = BAND_SIZE * 3 + 1;
+
+/** The "scores" object of the response shape, one line per dimension. */
+export function scoresJsonShape(noteHint: string) {
+  return `  "scores": {
+${DIMENSIONS.map(
+  (d, i) =>
+    `    "${d.id}": { "score": ${NEUTRAL_SCORE}, "note": "${
+      i === 0 ? noteHint : "..."
+    }" }`
+).join(",\n")}
+  }`;
+}
+
 const bandRange = (i: number) => `${i * BAND_SIZE + 1}-${(i + 1) * BAND_SIZE}`;
 
-export const SCORE_CALIBRATION = `Use the whole ${MAX_DIMENSION_SCORE}-point scale, not just the round numbers: ${SCORE_LABELS.map(
+export const SCORE_CALIBRATION = `Use the whole ${MAX_DIMENSION_SCORE}-point scale, not just the ends and the middle: ${SCORE_LABELS.map(
   (label, i) => `${bandRange(i)} = ${label}`
 ).join(", ")}.
 
