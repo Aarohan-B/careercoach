@@ -1,7 +1,7 @@
 import { parseLooseJson } from "./json";
 import {
   DIMENSIONS,
-  NEUTRAL_SCORE,
+  FALLBACK_SCORE,
   parseScores,
   RubricScore,
 } from "./rubric";
@@ -15,18 +15,22 @@ export type AnswerFeedback = {
   tip: string;
 };
 
+/**
+ * Only sounds that are filler wherever they appear. The hedges this list used
+ * to carry — "like", "kind of", "sort of", "literally", "obviously" — matched
+ * ordinary speech far more often than filler ("I'd like to", "what kind of
+ * role", "it looked like"), so they charged Delivery for words the candidate
+ * used correctly. Worth knowing too: the ASR model already drops most real
+ * disfluencies, so a low count here is partly the transcriber's doing.
+ */
 const FILLER_PATTERNS: { word: string; pattern: RegExp }[] = [
   { word: "um", pattern: /\bu+m+\b/gi },
   { word: "uh", pattern: /\bu+h+\b/gi },
-  { word: "er", pattern: /\be+r+m?\b/gi },
-  { word: "like", pattern: /\blike\b/gi },
+  // Anchored rather than `e+r+m?`, which counted "err" as a filler.
+  { word: "er", pattern: /\b(?:erm+|er)\b/gi },
   { word: "you know", pattern: /\byou know\b/gi },
   { word: "I mean", pattern: /\bi mean\b/gi },
-  { word: "sort of", pattern: /\bsort of\b/gi },
-  { word: "kind of", pattern: /\bkind of\b/gi },
   { word: "basically", pattern: /\bbasically\b/gi },
-  { word: "literally", pattern: /\bliterally\b/gi },
-  { word: "obviously", pattern: /\bobviously\b/gi },
 ];
 
 export function countFillers(transcript: string, wordCount: number) {
@@ -74,7 +78,7 @@ export function parseAnswerFeedback(
     fillerRate,
     scores: DIMENSIONS.map((d) => ({
       id: d.id,
-      score: NEUTRAL_SCORE,
+      score: FALLBACK_SCORE,
       note: extractField(raw, d.id),
     })),
     tip: extractField(raw, "tip"),

@@ -1,4 +1,4 @@
-import { chatComplete, describeHfError, stripWrappingQuotes } from "@/lib/hf";
+import { chatComplete, describeLlmError, stripWrappingQuotes } from "@/lib/llm";
 import { parseMode, wantsShortQuestions } from "@/lib/modes";
 
 export async function POST(request: Request) {
@@ -29,8 +29,8 @@ Respond with only the question text itself — no preamble, labels, or commentar
     const question = stripWrappingQuotes(await chatComplete(prompt, 200));
     return Response.json({ question });
   } catch (error) {
-    console.error(error, (error as { httpResponse?: { body?: unknown } })?.httpResponse?.body);
-    const { status, message } = describeHfError(
+    console.error(error);
+    const { status, message } = describeLlmError(
       error,
       "Failed to generate the first question."
     );

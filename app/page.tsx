@@ -11,6 +11,8 @@ import {
 } from "@/lib/modes";
 import {
   DIMENSIONS,
+  IDEAL_WPM_MAX,
+  IDEAL_WPM_MIN,
   MAX_DIMENSION_SCORE,
   MAX_SCORE,
   scoreLabel,
@@ -43,8 +45,6 @@ const DEFAULT_QUESTIONS = 5;
 const MIN_QUESTIONS = 1;
 const MAX_QUESTIONS = 10;
 const WPM_SCALE_MAX = 220;
-const IDEAL_WPM_MIN = 130;
-const IDEAL_WPM_MAX = 160;
 
 // DEV ONLY (?dev=1): read the URL flag without a hydration mismatch — the
 // server snapshot is false, the client re-reads immediately after hydrating.
@@ -56,8 +56,8 @@ const devFlagOnServer = () => false;
 const dimensionName = (id: RubricScore["id"]) =>
   DIMENSIONS.find((d) => d.id === id)?.name ?? id;
 
-// The meter keeps five segments — one per label band — so each is worth two
-// of the ten points and the last filled one can sit part-way.
+// The meter keeps one segment per label band, so the last filled one can sit
+// part-way through its band.
 const SEGMENT_POINTS = MAX_DIMENSION_SCORE / SCORE_LABELS.length;
 
 /** One rubric line: name, 5 segments filled to the score, and the note. */
@@ -68,8 +68,14 @@ function ScoreRow({
   score: RubricScore;
   onLime?: boolean;
 }) {
+  // A dimension the question gave no opening for is dropped from the scale
+  // rather than scored low, so it shows an empty meter and no number — there
+  // is nothing here the candidate lost.
+  const notScored = score.score === null;
+  const points = score.score ?? 0;
+
   return (
-    <div>
+    <div className={notScored ? "opacity-60" : undefined}>
       <div className="flex items-center gap-3">
         <p className="w-[116px] shrink-0 text-[13px] font-bold">
           {dimensionName(score.id)}
@@ -78,7 +84,7 @@ function ScoreRow({
           {SCORE_LABELS.map((_, i) => {
             const fill = Math.min(
               1,
-              Math.max(0, (score.score - i * SEGMENT_POINTS) / SEGMENT_POINTS)
+              Math.max(0, (points - i * SEGMENT_POINTS) / SEGMENT_POINTS)
             );
             return (
               <span
@@ -98,7 +104,9 @@ function ScoreRow({
           })}
         </div>
         <p className="w-[140px] shrink-0 text-right text-[11px] font-bold tracking-wide whitespace-nowrap uppercase">
-          {score.score}/{MAX_DIMENSION_SCORE} · {scoreLabel(score.score)}
+          {notScored
+            ? scoreLabel(null)
+            : `${score.score}/${MAX_DIMENSION_SCORE} · ${scoreLabel(score.score)}`}
         </p>
       </div>
       {score.note && (
@@ -139,9 +147,11 @@ function TakeComparison({
         </span>
       </div>
       <div className="flex flex-col gap-2">
-        {last.map((score, i) => {
-          const was = first[i]?.score ?? 0;
-          const moved = score.score - was;
+        {last.map((score) => {
+          const was = first.find((f) => f.id === score.id)?.score ?? null;
+          // Nothing moved on a dimension either take abstained from.
+          const moved =
+            was !== null && score.score !== null ? score.score - was : null;
           return (
             <div
               key={score.id}
@@ -151,20 +161,22 @@ function TakeComparison({
                 {dimensionName(score.id)}
               </p>
               <p className="flex-1 text-[13px] tabular-nums text-[var(--muted)]">
-                {was} &rarr;{" "}
-                <span className="font-bold text-ink">{score.score}</span>/
-                {MAX_DIMENSION_SCORE}
+                {was ?? "\u2014"} &rarr;{" "}
+                <span className="font-bold text-ink">
+                  {score.score ?? "\u2014"}
+                </span>
+                /{MAX_DIMENSION_SCORE}
               </p>
               <span
                 className={`w-12 shrink-0 rounded-md border border-ink px-2 py-0.5 text-center text-[11px] font-bold tabular-nums ${
-                  moved > 0
-                    ? "bg-lime"
-                    : moved < 0
-                      ? "bg-ink text-white"
-                      : "bg-grey"
+                  moved === null || moved === 0
+                    ? "bg-grey"
+                    : moved > 0
+                      ? "bg-lime"
+                      : "bg-ink text-white"
                 }`}
               >
-                {signedDelta(moved)}
+                {moved === null ? "\u2014" : signedDelta(moved)}
               </span>
             </div>
           );

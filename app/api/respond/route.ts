@@ -1,9 +1,9 @@
 import {
   chatComplete,
-  describeHfError,
+  describeLlmError,
   stripWrappingQuotes,
   transcribeAudio,
-} from "@/lib/hf";
+} from "@/lib/llm";
 import {
   AnswerFeedback,
   countFillers,
@@ -18,9 +18,12 @@ import {
   wantsShortQuestions,
 } from "@/lib/modes";
 import {
+  ABSTENTION_RULE,
+  CLEAN_FILLER_RATE,
   gradeFromTotal,
+  IDEAL_WPM_MAX,
+  IDEAL_WPM_MIN,
   MAX_DIMENSION_SCORE,
-  MAX_SCORE,
   parseScores,
   Probe,
   rubricPromptBlock,
@@ -30,6 +33,16 @@ import {
   totalScore,
   weakestProbe,
 } from "@/lib/rubric";
+
+/**
+ * Pace and filler stated with the thresholds that make them a deduction. A bare
+ * WPM number invites the model to invent a target and mark the candidate down
+ * against it; the range has to travel with the measurement.
+ */
+const paceFacts = (wpm: number) =>
+  `${wpm} WPM — the comfortable range is ${IDEAL_WPM_MIN}-${IDEAL_WPM_MAX}, and anywhere inside it costs nothing`;
+
+const FILLER_THRESHOLD = `a rate under ${CLEAN_FILLER_RATE}% of words is normal speech and costs nothing`;
 
 type Turn = {
   question: string;
@@ -128,12 +141,16 @@ export async function POST(request: Request) {
 
 Question: "${currentQuestion}"
 Answer transcript: "${transcript}"
-Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds (${wpm} WPM; the ideal range is 130-160). Filler words: ${fillerSummary}.
+Measured delivery: ${wordCount} words over ${Math.round(durationSec)} seconds, ${paceFacts(wpm)}. Filler words: ${fillerSummary} — ${FILLER_THRESHOLD}.
 ${retryContext}
 Score this answer on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
-${SCORE_CALIBRATION} Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
+${SCORE_CALIBRATION}
+
+${ABSTENTION_RULE}
+
+Judge the answer on its own merits — do not expect a specific storytelling format. Base the delivery score on the measured pace and filler data above.
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape, keeping every note under 25 words:
 {
@@ -183,12 +200,16 @@ Score the FINAL take — that is the answer they would give in a real interview 
 ${transcriptBlock}`
 }
 
-Measured delivery across the ${isPinpoint ? "takes" : "interview"}: ${avgWpm} WPM average (the ideal range is 130-160).
+Measured delivery across the ${isPinpoint ? "takes" : "interview"}: ${paceFacts(avgWpm)} on average.
 
 Score the candidate overall on each rubric dimension from 1 to ${MAX_DIMENSION_SCORE}:
 ${rubricPromptBlock()}
 
-${SCORE_CALIBRATION} Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
+${SCORE_CALIBRATION}
+
+${ABSTENTION_RULE}
+
+Judge the answers on their own merits — do not expect a specific storytelling format. Every note must cite evidence from the answers above.
 
 Respond with ONLY a single valid JSON object — no markdown code fences, no commentary before or after — matching exactly this shape:
 {
@@ -202,7 +223,7 @@ ${scoresJsonShape("one sentence justifying this score, under 30 words")},
   "improvements": ["area to improve 1", "area to improve 2"]
 }
 
-Do not include a letter grade — it is calculated from your scores out of ${MAX_SCORE}.`;
+Do not include a letter grade — it is calculated from the dimensions you scored.`;
 
       const [rawReport, rawFeedback] = await Promise.all([
         chatComplete(reportPrompt, 1600),
@@ -337,8 +358,8 @@ Respond with only the question text itself — no preamble, labels, or commentar
       nextQCount,
     });
   } catch (error) {
-    console.error(error, (error as { httpResponse?: { body?: unknown } })?.httpResponse?.body);
-    const { status, message } = describeHfError(
+    console.error(error);
+    const { status, message } = describeLlmError(
       error,
       "Failed to process your answer."
     );

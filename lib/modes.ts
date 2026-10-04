@@ -27,6 +27,9 @@ export function wantsShortQuestions(mode: Mode) {
 
 const MODE_IDS: Mode[] = ["basic", "detailed", "fast", "pressure", "pinpoint"];
 
+/** The rubric areas, named the way the mode card talks about them. */
+const RUBRIC_AREAS = DIMENSIONS.map((d) => d.name.toLowerCase()).join(", ");
+
 /** Coerce an untrusted form or body value into a mode. */
 export function parseMode(raw: unknown): Mode {
   return MODE_IDS.includes(raw as Mode) ? (raw as Mode) : "basic";
@@ -52,7 +55,7 @@ export const MODES: {
     name: "Detailed",
     tagline: "Coaching every turn",
     meta: "Scored after every answer",
-    description: `Everything in Basic, plus all ${DIMENSIONS.length} rubric areas scored after each answer — relevance, structure, impact, ownership, delivery and more — so you can fix the weak ones on the next question.`,
+    description: `Everything in Basic, plus all ${DIMENSIONS.length} rubric areas scored after each answer — ${RUBRIC_AREAS} — so you can fix the weak ones on the next question.`,
   },
   {
     id: "fast",
