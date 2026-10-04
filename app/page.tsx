@@ -2,9 +2,12 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnswerFeedback } from "@/lib/feedback";
+import { Logo } from "@/components/logo";
 import {
+  DEFAULT_PINPOINT_TAKES,
+  MAX_PINPOINT_TAKES,
+  MIN_PINPOINT_TAKES,
   MODES,
-  PINPOINT_TAKES,
   READ_SECONDS,
   scoresEachAnswer,
   type Mode,
@@ -124,9 +127,11 @@ const signedDelta = (n: number) => (n > 0 ? `+${n}` : n < 0 ? String(n) : "\u00b
 function TakeComparison({
   first,
   last,
+  takes,
 }: {
   first: RubricScore[];
   last: RubricScore[];
+  takes: number;
 }) {
   const before = totalScore(first);
   const after = totalScore(last);
@@ -136,7 +141,7 @@ function TakeComparison({
     <div className="rounded-[28px] border border-ink bg-white p-6">
       <div className="mb-5 flex items-center justify-between gap-3">
         <span className="mark inline-block text-[15px] font-bold">
-          Take 1 &rarr; Take {PINPOINT_TAKES}
+          Take 1 &rarr; Take {takes}
         </span>
         <span
           className={`rounded-full border border-ink px-3 py-1 text-[11px] font-bold tabular-nums ${
@@ -188,6 +193,60 @@ function TakeComparison({
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** The setup screen's −/+ counter: question count, or Pinpoint's take count. */
+function CountStepper({
+  title,
+  hint,
+  unit,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  unit: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (next: number) => void;
+}) {
+  const step =
+    "flex h-10 w-10 items-center justify-center rounded-full border border-ink bg-white text-xl font-bold transition-colors hover:bg-lime disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-white";
+  return (
+    <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-[15px] font-bold">{title}</p>
+        <p className="mt-0.5 text-xs text-[var(--muted)]">{hint}</p>
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => onChange(Math.max(min, value - 1))}
+          disabled={value <= min}
+          aria-label={`Fewer ${unit}`}
+          className={step}
+        >
+          −
+        </button>
+        <span
+          aria-live="polite"
+          className="w-10 text-center text-3xl font-bold tabular-nums"
+        >
+          {value}
+        </span>
+        <button
+          onClick={() => onChange(Math.min(max, value + 1))}
+          disabled={value >= max}
+          aria-label={`More ${unit}`}
+          className={step}
+        >
+          +
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function Home() {
   const [stage, setStage] = useState<Stage>("setup");
   const [mode, setMode] = useState<Mode>("basic");
@@ -200,6 +259,7 @@ export default function Home() {
 
   // Pinpoint Practice: which attempt at the one question, and where it came from.
   const [take, setTake] = useState(1);
+  const [totalTakes, setTotalTakes] = useState(DEFAULT_PINPOINT_TAKES);
   const [questionSource, setQuestionSource] =
     useState<QuestionSource>("generate");
   const [ownQuestion, setOwnQuestion] = useState("");
@@ -240,7 +300,7 @@ export default function Home() {
   const isPressure = mode === "pressure";
   // Pinpoint drills a single question, so its progress is takes, not questions.
   const askedQuestions = isPinpoint ? 1 : totalQuestions;
-  const progressSteps = isPinpoint ? PINPOINT_TAKES : totalQuestions;
+  const progressSteps = isPinpoint ? totalTakes : totalQuestions;
   const progressIndex = isPinpoint ? take - 1 : qCount - 1;
   const pinpointQuestionReady =
     !isPinpoint || questionSource === "generate" || ownQuestion.trim() !== "";
@@ -366,6 +426,7 @@ export default function Home() {
       formData.append("mode", mode);
       formData.append("totalQuestions", String(askedQuestions));
       formData.append("take", String(take));
+      formData.append("totalTakes", String(totalTakes));
       formData.append("probeDepth", String(probeDepth));
 
       const res = await fetch("/api/respond", { method: "POST", body: formData });
@@ -502,7 +563,7 @@ export default function Home() {
   // charting a fallback score as if it were a measurement.
   const scoredTakes = history.filter((t) => t.feedback);
   const takeComparison =
-    isPinpoint && scoredTakes.length >= PINPOINT_TAKES
+    isPinpoint && scoredTakes.length >= totalTakes
       ? {
           first: scoredTakes[0].feedback!.scores,
           last: scoredTakes[scoredTakes.length - 1].feedback!.scores,
@@ -514,9 +575,7 @@ export default function Home() {
       <div className="flex w-full flex-1 flex-col gap-5 lg:flex-row lg:gap-6">
         <aside className="w-full shrink-0 lg:w-[300px]">
           <div className="mb-8 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink text-[13px] font-bold text-lime">
-              CC
-            </div>
+            <Logo />
             <div>
               <p className="text-[17px] font-bold tracking-tight">Career Coach</p>
               <p className="label">Interview Simulator</p>
@@ -636,87 +695,71 @@ export default function Home() {
               </div>
 
               {isPinpoint ? (
-                <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4">
-                  <div>
-                    <p className="text-[15px] font-bold">Which question?</p>
-                    <p className="mt-0.5 text-xs text-[var(--muted)]">
-                      You get {PINPOINT_TAKES} takes at it
-                    </p>
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4">
+                    <div>
+                      <p className="text-[15px] font-bold">Which question?</p>
+                      <p className="mt-0.5 text-xs text-[var(--muted)]">
+                        You will answer this one on every take
+                      </p>
+                    </div>
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                      {(
+                        [
+                          ["generate", "Generate one for me"],
+                          ["own", "Use my own question"],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          onClick={() => setQuestionSource(id)}
+                          aria-pressed={questionSource === id}
+                          className={`flex-1 cursor-pointer rounded-[14px] border border-ink px-4 py-3 text-[13px] font-bold transition-colors ${
+                            questionSource === id
+                              ? "bg-lime"
+                              : "bg-white hover:bg-lime/30"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {questionSource === "own" && (
+                      <textarea
+                        rows={3}
+                        className="w-full resize-none rounded-[14px] border border-ink bg-white px-5 py-4 text-[15px] leading-relaxed placeholder-[var(--faint)] outline-none focus:bg-lime/20"
+                        placeholder="Paste the question you want to drill — e.g. Tell me about a time you disagreed with your manager."
+                        value={ownQuestion}
+                        onChange={(e) => setOwnQuestion(e.target.value)}
+                      />
+                    )}
                   </div>
-                  <div className="flex flex-col gap-3 sm:flex-row">
-                    {(
-                      [
-                        ["generate", "Generate one for me"],
-                        ["own", "Use my own question"],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        onClick={() => setQuestionSource(id)}
-                        aria-pressed={questionSource === id}
-                        className={`flex-1 cursor-pointer rounded-[14px] border border-ink px-4 py-3 text-[13px] font-bold transition-colors ${
-                          questionSource === id
-                            ? "bg-lime"
-                            : "bg-white hover:bg-lime/30"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  {questionSource === "own" && (
-                    <textarea
-                      rows={3}
-                      className="w-full resize-none rounded-[14px] border border-ink bg-white px-5 py-4 text-[15px] leading-relaxed placeholder-[var(--faint)] outline-none focus:bg-lime/20"
-                      placeholder="Paste the question you want to drill — e.g. Tell me about a time you disagreed with your manager."
-                      value={ownQuestion}
-                      onChange={(e) => setOwnQuestion(e.target.value)}
-                    />
-                  )}
+                  <CountStepper
+                    title="How many takes?"
+                    hint={`Anywhere from ${MIN_PINPOINT_TAKES} to ${MAX_PINPOINT_TAKES} — coaching lands between each one`}
+                    unit="takes"
+                    value={totalTakes}
+                    min={MIN_PINPOINT_TAKES}
+                    max={MAX_PINPOINT_TAKES}
+                    onChange={setTotalTakes}
+                  />
                 </div>
               ) : (
-              <div className="flex flex-col gap-4 rounded-[20px] border border-ink bg-grey px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-[15px] font-bold">How many questions?</p>
-                  <p className="mt-0.5 text-xs text-[var(--muted)]">
-                    Anywhere from {MIN_QUESTIONS} to {MAX_QUESTIONS}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() =>
-                      setTotalQuestions((n) => Math.max(MIN_QUESTIONS, n - 1))
-                    }
-                    disabled={totalQuestions <= MIN_QUESTIONS}
-                    aria-label="Fewer questions"
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-ink bg-white text-xl font-bold transition-colors hover:bg-lime disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-white"
-                  >
-                    −
-                  </button>
-                  <span
-                    aria-live="polite"
-                    className="w-10 text-center text-3xl font-bold tabular-nums"
-                  >
-                    {totalQuestions}
-                  </span>
-                  <button
-                    onClick={() =>
-                      setTotalQuestions((n) => Math.min(MAX_QUESTIONS, n + 1))
-                    }
-                    disabled={totalQuestions >= MAX_QUESTIONS}
-                    aria-label="More questions"
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-ink bg-white text-xl font-bold transition-colors hover:bg-lime disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-white"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
+                <CountStepper
+                  title="How many questions?"
+                  hint={`Anywhere from ${MIN_QUESTIONS} to ${MAX_QUESTIONS}`}
+                  unit="questions"
+                  value={totalQuestions}
+                  min={MIN_QUESTIONS}
+                  max={MAX_QUESTIONS}
+                  onChange={setTotalQuestions}
+                />
               )}
 
               <div className="grid grid-cols-3 gap-4">
                 {[
                   isPinpoint
-                    ? [pad(PINPOINT_TAKES), "Takes"]
+                    ? [pad(totalTakes), "Takes"]
                     : [pad(totalQuestions), "Questions"],
                   ["AI", "Interviewer"],
                   ["WPM", "Pace tracked"],
@@ -752,7 +795,7 @@ export default function Home() {
                 </div>
                 <p className="label">
                   {isPinpoint
-                    ? `Take ${pad(take)} of ${pad(PINPOINT_TAKES)}`
+                    ? `Take ${pad(take)} of ${pad(totalTakes)}`
                     : `Question ${pad(qCount)} of ${pad(totalQuestions)}`}
                 </p>
               </div>
@@ -987,7 +1030,7 @@ export default function Home() {
                   </h2>
                   <p className="mt-2 text-sm text-[var(--muted)]">
                     {isPinpoint
-                      ? `${PINPOINT_TAKES} takes · one question`
+                      ? `${totalTakes} takes · one question`
                       : `${totalQuestions} question${totalQuestions === 1 ? "" : "s"}`}{" "}
                     · {activeMode.name} mode · {avgWpm} WPM average
                   </p>
@@ -1035,13 +1078,14 @@ export default function Home() {
                 <TakeComparison
                   first={takeComparison.first}
                   last={takeComparison.last}
+                  takes={totalTakes}
                 />
               )}
 
               <div className="rounded-[28px] border border-ink bg-white p-6">
                 <div className="mb-5 flex items-center justify-between">
                   <span className="mark inline-block text-[15px] font-bold">
-                    {isPinpoint ? `Final take · take ${PINPOINT_TAKES}` : "Rubric"}
+                    {isPinpoint ? `Final take · take ${totalTakes}` : "Rubric"}
                   </span>
                   <span className="rounded-full border border-ink bg-grey px-3 py-1 text-[11px] font-bold">
                     {report.total}/{MAX_SCORE}
@@ -1109,7 +1153,7 @@ export default function Home() {
                         </span>
                         <span className="flex-1 text-sm font-medium">
                           {isPinpoint
-                            ? `Take ${i + 1} of ${PINPOINT_TAKES}`
+                            ? `Take ${i + 1} of ${totalTakes}`
                             : turn.question}
                         </span>
                         {turn.probe && (

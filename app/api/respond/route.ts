@@ -13,7 +13,8 @@ import { parseLooseJson } from "@/lib/json";
 import {
   MAX_PROBE_DEPTH,
   parseMode,
-  PINPOINT_TAKES,
+  MAX_PINPOINT_TAKES,
+  MIN_PINPOINT_TAKES,
   scoresEachAnswer,
   wantsShortQuestions,
 } from "@/lib/modes";
@@ -97,8 +98,16 @@ export async function POST(request: Request) {
     10,
     Math.max(1, Number(formData.get("totalQuestions")) || 5)
   );
-  // Pinpoint Practice: which attempt at the one question this is.
+  // Pinpoint Practice: which attempt at the one question this is, and how many
+  // attempts the candidate asked for on the setup screen.
   const take = Math.max(1, Number(formData.get("take")) || 1);
+  const totalTakes = Math.min(
+    MAX_PINPOINT_TAKES,
+    Math.max(
+      MIN_PINPOINT_TAKES,
+      Number(formData.get("totalTakes")) || MIN_PINPOINT_TAKES
+    )
+  );
   // Pressure: how many follow-ups the current thread has already spent.
   const probeDepth = Math.max(0, Number(formData.get("probeDepth")) || 0);
   const history: Turn[] = JSON.parse(
@@ -127,12 +136,12 @@ export async function POST(request: Request) {
         ? `${fillers.map((f) => `${f.word} x${f.count}`).join(", ")} (${fillerRate}% of words)`
         : "none";
 
-    // Pinpoint's second take is answering the same question again, with the
-    // first take's coaching in hand — say so, or the scorer reads the repeat as
-    // a candidate who ignored the question.
+    // Pinpoint's later takes answer the same question again, with the earlier
+    // coaching in hand — say so, or the scorer reads the repeat as a candidate
+    // who ignored the question.
     const retryContext =
       isPinpoint && take > 1
-        ? `\nThis is take ${take} of ${PINPOINT_TAKES} at the same question: the candidate has already answered it once, read your coaching, and is trying again. Score this attempt on its own, not against the earlier one.\n`
+        ? `\nThis is take ${take} of ${totalTakes} at the same question: the candidate has already answered it ${take - 1} time${take > 2 ? "s" : ""}, read your coaching each time, and is trying again. Score this attempt on its own, not against the earlier ones.\n`
         : "";
 
     const feedbackPromise = scoresEachAnswer(mode)
@@ -161,7 +170,7 @@ ${scoresJsonShape("one sentence of evidence from the answer")},
         )
       : null;
 
-    const finished = isPinpoint ? take >= PINPOINT_TAKES : qCount >= totalQuestions;
+    const finished = isPinpoint ? take >= totalTakes : qCount >= totalQuestions;
 
     if (finished) {
       const turns = [

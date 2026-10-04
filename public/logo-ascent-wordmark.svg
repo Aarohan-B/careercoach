@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 214 48" width="214" height="48" role="img" aria-label="Career Coach — Interview Simulator">
+  <title>Career Coach — Interview Simulator</title>
+  <rect width="48" height="48" rx="12" fill="#191a23"/>
+  <path d="M14 30 L14 40.5 L24.5 30 Z" fill="#b9ff66"/>
+  <rect x="8" y="8" width="32" height="24" rx="7" fill="#b9ff66"/>
+  <g fill="none" stroke="#191a23" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M35 13 L25.6 24.9 L20.2 17.9 L13 27"/>
+    <path d="M28.4 13 H35 V21.4"/>
+  </g>
+  <text x="62" y="24.5" font-family="Space Grotesk, Inter, Helvetica Neue, Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="-0.4" fill="#191a23">Career Coach</text>
+  <text x="62" y="38.5" font-family="Space Grotesk, Inter, Helvetica Neue, Arial, sans-serif" font-size="9.5" font-weight="500" letter-spacing="1.35" fill="#191a23" fill-opacity="0.55">INTERVIEW SIMULATOR</text>
+</svg>

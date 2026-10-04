@@ -5,8 +5,11 @@ export type Mode = "basic" | "detailed" | "fast" | "pressure" | "pinpoint";
 /** Seconds Fast-paced mode gives you to read a question before the mic opens. */
 export const READ_SECONDS = 5;
 
-/** Attempts Pinpoint Practice gives you at its one question. */
-export const PINPOINT_TAKES = 2;
+/** Attempts Pinpoint Practice gives you at its one question, and the range the
+ * setup screen lets you pick from. */
+export const DEFAULT_PINPOINT_TAKES = 2;
+export const MIN_PINPOINT_TAKES = 1;
+export const MAX_PINPOINT_TAKES = 10;
 
 /**
  * Consecutive follow-ups Pressure mode will spend on one thread before it moves
@@ -75,7 +78,7 @@ export const MODES: {
     id: "pinpoint",
     name: "Pinpoint Practice",
     tagline: "Drill one question",
-    meta: `One question · ${PINPOINT_TAKES} takes`,
-    description: `Bring your own question or have one generated, then answer it ${PINPOINT_TAKES} times — the second attempt after you have read the coaching. The report scores your final take and shows what moved between them.`,
+    meta: `One question · ${MIN_PINPOINT_TAKES}–${MAX_PINPOINT_TAKES} takes`,
+    description: `Bring your own question or have one generated, then answer it anywhere from ${MIN_PINPOINT_TAKES} to ${MAX_PINPOINT_TAKES} times — every take after the first comes once you have read the coaching on the last. The report scores your final take and shows what moved between them.`,
   },
 ];

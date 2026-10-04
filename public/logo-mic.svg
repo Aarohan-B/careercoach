@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Career Coach">
+  <title>Career Coach — mic</title>
+  <rect width="48" height="48" rx="12" fill="#191a23"/>
+  <rect x="19" y="8.5" width="10" height="19" rx="5" fill="#b9ff66"/>
+  <g fill="none" stroke="#b9ff66" stroke-width="3.4" stroke-linecap="round">
+    <path d="M13 23.5 A11 11 0 0 0 35 23.5"/>
+    <path d="M24 36 V40"/>
+    <path d="M18.5 40 H29.5"/>
+  </g>
+</svg>
