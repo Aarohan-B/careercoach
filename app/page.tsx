@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnswerFeedback } from "@/lib/feedback";
 import { Logo } from "@/components/logo";
+import { Splash } from "@/components/splash";
 import {
   DEFAULT_PINPOINT_TAKES,
   MAX_PINPOINT_TAKES,
@@ -248,6 +249,10 @@ function CountStepper({
 }
 
 export default function Home() {
+  // The splash sits in front of the whole app rather than being a fourth
+  // Stage: it has no session state of its own, and restarting an interview
+  // should drop the user back on setup, not back out to the title screen.
+  const [splashDismissed, setSplashDismissed] = useState(false);
   const [stage, setStage] = useState<Stage>("setup");
   const [mode, setMode] = useState<Mode>("basic");
   const [occupation, setOccupation] = useState("");
@@ -569,6 +574,10 @@ export default function Home() {
           last: scoredTakes[scoredTakes.length - 1].feedback!.scores,
         }
       : null;
+
+  if (!splashDismissed) {
+    return <Splash onContinue={() => setSplashDismissed(true)} />;
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-white p-4 sm:p-6">
