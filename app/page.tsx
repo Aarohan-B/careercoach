@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  abandonSessionAction,
+  getResumableSessionAction,
+  recordAnswerAction,
+  startSessionAction,
+} from "@/app/actions/interview";
+import { AccountBar } from "@/components/account";
 import { Logo } from "@/components/logo";
 import { InterviewReport, pad, ScoreRow } from "@/components/report";
 import { Splash } from "@/components/splash";
@@ -8,6 +15,7 @@ import type {
   ProbeRef,
   QuestionSource,
   Report,
+  ResumableSession,
   Turn,
 } from "@/lib/interview";
 import {
@@ -20,6 +28,7 @@ import {
   type Mode,
 } from "@/lib/modes";
 import { MAX_SCORE, totalScore } from "@/lib/rubric";
+import { ensureSession } from "@/lib/supabase/guest";
 
 type Probe = ProbeRef;
 type Stage = "setup" | "interview" | "complete";
@@ -34,6 +43,15 @@ const neverChanges = () => () => {};
 const readDevFlag = () =>
   new URLSearchParams(window.location.search).has("dev");
 const devFlagOnServer = () => false;
+
+/** "3 days ago" — for the resume card. */
+function timeAgo(iso: string) {
+  const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  if (minutes < 60) return rtf.format(-Math.max(0, minutes), "minute");
+  if (minutes < 60 * 24) return rtf.format(-Math.round(minutes / 60), "hour");
+  return rtf.format(-Math.round(minutes / (60 * 24)), "day");
+}
 
 
 /** The setup screen's −/+ counter: question count, or Pinpoint's take count. */
@@ -118,6 +136,14 @@ export default function Home() {
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Saved history: the session this interview writes to (resolves to null when
+  // it could not be created), a non-blocking save warning, and an unfinished
+  // interview the setup screen offers to resume.
+  const sessionIdRef = useRef<Promise<string | null> | null>(null);
+  const [saveWarning, setSaveWarning] = useState("");
+  const [resumable, setResumable] = useState<ResumableSession | null>(null);
+  const [resumedAgo, setResumedAgo] = useState("");
+
   const [countdown, setCountdown] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const autoSubmitRef = useRef(false);
@@ -159,11 +185,19 @@ export default function Home() {
     setProbe(null);
     setProbeDepth(0);
 
+    // The API routes need a session; a first-time visitor becomes a guest.
+    const auth = await ensureSession();
+    if (!auth.ok) {
+      setError(auth.error);
+      return;
+    }
+
     // An imported question needs no model call — open the drill on it directly.
     if (isPinpoint && questionSource === "own") {
       setCurrentQuestion(ownQuestion.trim());
       setQCount(1);
       setStage("interview");
+      beginSaving(ownQuestion.trim());
       return;
     }
 
@@ -179,6 +213,7 @@ export default function Home() {
       setCurrentQuestion(data.question);
       setQCount(1);
       setStage("interview");
+      beginSaving(data.question);
       if (mode === "fast" && !devMode) setCountdown(READ_SECONDS);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -282,6 +317,7 @@ export default function Home() {
 
       setHistory(data.history);
       setRecordedBlob(null);
+      void saveAnswer(data);
 
       if (data.done) {
         setReport(data.report);
@@ -316,7 +352,145 @@ export default function Home() {
     setProbeDepth(0);
     autoSubmitRef.current = false;
     setError("");
+    sessionIdRef.current = null;
+    setSaveWarning("");
   }
+
+  // ---- Persistence (additive): the interview never waits on, or fails
+  // because of, a save. A failed save shows a warning and is logged server-side.
+
+  function warnSaveFailed(message: string) {
+    setSaveWarning(
+      `${message} You can keep going — this interview just may not appear in your history.`
+    );
+  }
+
+  /** Opens the saved session in the background once the first question is known. */
+  function beginSaving(firstQuestion: string) {
+    setResumable(null);
+    setSaveWarning("");
+    sessionIdRef.current = startSessionAction({
+      mode,
+      occupation,
+      totalQuestions: askedQuestions,
+      totalTakes,
+      questionSource,
+      ownQuestion,
+      currentQuestion: firstQuestion,
+    }).then(
+      (result) => {
+        if (result.ok) return result.data.sessionId;
+        warnSaveFailed(result.error);
+        return null;
+      },
+      () => {
+        warnSaveFailed("Your progress couldn't be saved.");
+        return null;
+      }
+    );
+  }
+
+  /** Upserts the turn /api/respond just scored, then advances or completes the session. */
+  async function saveAnswer(data: {
+    done: boolean;
+    history: Turn[];
+    report?: Report;
+    nextQuestion?: string;
+    nextQCount?: number;
+    nextTake?: number;
+    probe?: Probe | null;
+    nextProbeDepth?: number;
+  }) {
+    const sessionId = await sessionIdRef.current;
+    if (!sessionId) return;
+    const turnIndex = data.history.length - 1;
+    try {
+      const result = await recordAnswerAction({
+        sessionId,
+        turnIndex,
+        turn: data.history[turnIndex],
+        ...(data.done
+          ? { report: data.report }
+          : {
+              next: {
+                currentQuestion: data.nextQuestion,
+                qCount: data.nextQCount,
+                take: data.nextTake ?? 1,
+                probe: data.probe ?? null,
+                probeDepth: data.nextProbeDepth ?? 0,
+              },
+            }),
+      });
+      if (result.ok) setSaveWarning("");
+      else warnSaveFailed(result.error);
+    } catch {
+      warnSaveFailed("Your progress couldn't be saved.");
+    }
+  }
+
+  function handleResume(saved: ResumableSession) {
+    setError("");
+    setMode(saved.mode);
+    setOccupation(saved.occupation);
+    if (saved.mode === "pinpoint") {
+      setTotalTakes(saved.totalTakes);
+      setQuestionSource(saved.questionSource);
+      setOwnQuestion(saved.ownQuestion);
+    } else {
+      setTotalQuestions(saved.totalQuestions);
+    }
+    setCurrentQuestion(saved.currentQuestion);
+    setQCount(saved.qCount);
+    setTake(saved.take);
+    setProbe(saved.probe);
+    setProbeDepth(saved.probeDepth);
+    setHistory(saved.history);
+    setReport(null);
+    setRecordedBlob(null);
+    sessionIdRef.current = Promise.resolve(saved.id);
+    setResumable(null);
+    setSaveWarning("");
+    setStage("interview");
+    if (saved.mode === "fast" && !devMode) setCountdown(READ_SECONDS);
+  }
+
+  async function handleAbandon(saved: ResumableSession) {
+    setResumable(null);
+    try {
+      const result = await abandonSessionAction(saved.id);
+      if (!result.ok) warnSaveFailed(result.error);
+    } catch {
+      warnSaveFailed("Your progress couldn't be saved.");
+    }
+  }
+
+  // Sign the visitor in (as a guest if need be) while the splash is up, then
+  // look for an interview they left part-way through.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const auth = await ensureSession();
+      if (!auth.ok || cancelled) return;
+      try {
+        const result = await getResumableSessionAction();
+        if (cancelled) return;
+        if (result.ok) {
+          setResumable(result.data);
+          if (result.data) setResumedAgo(timeAgo(result.data.updatedAt));
+        } else {
+          setSaveWarning("Couldn't check for an interview you left unfinished.");
+        }
+      } catch {
+        // Offline or the action failed outright: nothing to offer, say so.
+        if (!cancelled) {
+          setSaveWarning("Couldn't check for an interview you left unfinished.");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const startRecordingRef = useRef(startRecording);
   useEffect(() => {
@@ -406,12 +580,15 @@ export default function Home() {
     <div className="flex min-h-screen flex-col bg-white p-4 sm:p-6">
       <div className="flex w-full flex-1 flex-col gap-5 lg:flex-row lg:gap-6">
         <aside className="w-full shrink-0 lg:w-[300px]">
-          <div className="mb-8 flex items-center gap-3">
+          <div className="mb-4 flex items-center gap-3">
             <Logo />
             <div>
               <p className="text-[17px] font-bold tracking-tight">Career Coach</p>
               <p className="label">Interview Simulator</p>
             </div>
+          </div>
+          <div className="mb-8 px-1">
+            <AccountBar showHistory={stage !== "interview"} />
           </div>
 
           <p className="label mb-3 px-1">Select mode</p>
@@ -497,8 +674,50 @@ export default function Home() {
             </p>
           )}
 
+          {saveWarning && (
+            <p
+              role="status"
+              className="rise mb-6 rounded-2xl border border-ink bg-grey px-5 py-3 text-sm"
+            >
+              {saveWarning}
+            </p>
+          )}
+
           {stage === "setup" && (
             <div className="rise my-auto flex max-w-4xl flex-col gap-8">
+              {resumable && (
+                <div className="rise flex flex-col gap-4 rounded-[20px] border border-ink bg-lime px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-[15px] font-bold">
+                      Pick up where you left off ·{" "}
+                      {resumable.occupation}
+                    </p>
+                    <p className="mt-0.5 text-xs text-ink/70">
+                      {MODES.find((m) => m.id === resumable.mode)?.name} ·{" "}
+                      {resumable.mode === "pinpoint"
+                        ? `take ${resumable.take} of ${resumable.totalTakes}`
+                        : `question ${resumable.qCount} of ${resumable.totalQuestions}`}{" "}
+                      · last active {resumedAgo}. Starting a new interview
+                      abandons it.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-3">
+                    <button
+                      onClick={() => handleResume(resumable)}
+                      className="btn btn-dark px-5 py-3 text-[14px]"
+                    >
+                      Resume interview
+                    </button>
+                    <button
+                      onClick={() => handleAbandon(resumable)}
+                      className="btn btn-white px-5 py-3 text-[14px]"
+                    >
+                      Abandon
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <h1 className="text-[34px] leading-[1.05] font-bold tracking-tight sm:text-[52px]">
                   Who are you <span className="mark">interviewing</span> as?
