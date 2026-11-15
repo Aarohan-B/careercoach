@@ -6,7 +6,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "gen:types": "npx -y supabase@2 gen types typescript --linked --schema public > lib/supabase/database.types.ts",
+    "gen:types:local": "npx -y supabase@2 gen types typescript --local --schema public > lib/supabase/database.types.ts",
+    "test:db": "npx -y supabase@2 test db"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
