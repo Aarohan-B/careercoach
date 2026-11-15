@@ -6,8 +6,10 @@ import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { resetSessionCache } from "@/lib/supabase/guest";
 
-const pill =
-  "rounded-full border border-ink bg-white px-3 py-1 text-[11px] font-bold tracking-wider uppercase transition-colors hover:bg-lime";
+const pillBase =
+  "rounded-full border border-ink px-3 py-1 text-[11px] font-bold tracking-wider uppercase transition-colors";
+const pill = `${pillBase} bg-white hover:bg-lime`;
+const pillLime = `${pillBase} bg-lime hover:bg-white`;
 
 /**
  * The small sign-in / account row. Display only: it reads the session from the
@@ -51,7 +53,7 @@ export function AccountBar({ showHistory = true }: { showHistory?: boolean }) {
               Guest
             </span>
           )}
-          <Link href="/login" className={`${pill} bg-lime`}>
+          <Link href="/login" className={pillLime}>
             {user ? "Save history" : "Sign in"}
           </Link>
         </>
