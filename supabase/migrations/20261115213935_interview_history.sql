@@ -253,8 +253,10 @@ create table public.interview_turns (
 comment on table public.interview_turns is
   'Answered questions of a session, in order. Audio is never stored; only the transcript.';
 
--- The unique constraint above indexes session_id (and the composite FK lookup);
--- this one serves the policies.
+-- Covers the composite owner FK exactly (cascade deletes, FK checks).
+create index interview_turns_session_id_user_id_idx
+  on public.interview_turns (session_id, user_id);
+-- Policy column.
 create index interview_turns_user_id_idx on public.interview_turns (user_id);
 
 create trigger interview_turns_set_updated_at
@@ -314,6 +316,9 @@ comment on table public.session_dimension_scores is
 create index session_dimension_scores_trend_idx
   on public.session_dimension_scores (user_id, dimension, recorded_at)
   where score is not null;
+-- Covers the composite owner FK exactly (cascade deletes, FK checks).
+create index session_dimension_scores_session_id_user_id_idx
+  on public.session_dimension_scores (session_id, user_id);
 -- Policy column for every other access path (including null scores).
 create index session_dimension_scores_user_id_idx
   on public.session_dimension_scores (user_id);
