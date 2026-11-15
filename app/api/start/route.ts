@@ -1,7 +1,11 @@
 import { chatComplete, describeLlmError, stripWrappingQuotes } from "@/lib/llm";
 import { parseMode, wantsShortQuestions } from "@/lib/modes";
+import { guardPaidRoute } from "@/lib/api-guard";
 
 export async function POST(request: Request) {
+  const refused = await guardPaidRoute("start");
+  if (refused) return refused;
+
   const body = await request.json();
   const occupation = body?.occupation;
   const mode = parseMode(body?.mode);

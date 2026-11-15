@@ -10,6 +10,7 @@ import {
   parseAnswerFeedback,
 } from "@/lib/feedback";
 import { parseLooseJson } from "@/lib/json";
+import { guardPaidRoute } from "@/lib/api-guard";
 import {
   MAX_PROBE_DEPTH,
   parseMode,
@@ -81,6 +82,9 @@ function parseReport(raw: string): Report {
 }
 
 export async function POST(request: Request) {
+  const refused = await guardPaidRoute("respond");
+  if (refused) return refused;
+
   const formData = await request.formData();
 
   const audio = formData.get("audio");
