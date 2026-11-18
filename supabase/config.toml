@@ -50,9 +50,9 @@ port = 54329
 # Configure one of the supported pooler modes: `transaction`, `session`.
 pool_mode = "transaction"
 # How many server connections to allow per user/database pair.
-default_pool_size = 20
+default_pool_size = 15
 # Maximum number of client connections allowed.
-max_client_conn = 100
+max_client_conn = 200
 
 # [db.vault]
 # secret_key = "env(SECRET_VALUE)"
@@ -146,7 +146,7 @@ max_catalogs = 2
 
 # Store vector embeddings in S3 for large and durable datasets
 [storage.vector]
-enabled = true
+enabled = false
 max_buckets = 10
 max_indexes = 5
 
@@ -180,10 +180,10 @@ enable_anonymous_sign_ins = true
 # Allow/disallow testing manual linking of accounts
 enable_manual_linking = true
 # Passwords shorter than this value will be rejected as weak. Minimum 6, recommended 8 or more.
-minimum_password_length = 6
+minimum_password_length = 8
 # Passwords that do not meet the following requirements will be rejected as weak. Supported values
 # are: `letters_digits`, `lower_upper_letters_digits`, `lower_upper_letters_digits_symbols`
-password_requirements = ""
+password_requirements = "letters_digits"
 
 # Configure passkey sign-ins.
 # [auth.passkey]
@@ -224,13 +224,13 @@ enable_signup = true
 # addresses. If disabled, only the new email is required to confirm.
 double_confirm_changes = true
 # If enabled, users need to confirm their email address before signing in.
-enable_confirmations = false
+enable_confirmations = true
 # If enabled, users will need to reauthenticate or have logged in recently to change their password.
 secure_password_change = false
 # Controls the minimum amount of time that must pass before sending another signup confirmation or password reset email.
-max_frequency = "1s"
+max_frequency = "60s"
 # Number of characters used in the email OTP.
-otp_length = 6
+otp_length = 8
 # Number of seconds before the email OTP expires (defaults to 1 hour).
 otp_expiry = 3600
 
@@ -244,15 +244,24 @@ otp_expiry = 3600
 # admin_email = "admin@email.com"
 # sender_name = "Admin"
 
-# Magic link and email-change emails link straight to /auth/confirm with a token
-# hash, so they work in any browser (the PKCE code flow needs the same browser).
-[auth.email.template.magic_link]
-subject = "Your Career Coach sign-in link"
-content_path = "./supabase/templates/magic_link.html"
+# Custom templates need custom SMTP on the free tier (Supabase rejects the push
+# otherwise). Once [auth.email.smtp] is set up, uncomment these and run
+# `npx supabase@2 config push`. Until then the default templates are used and
+# their links finish through /auth/confirm?code=… (same browser only).
+# Every email links straight to /auth/confirm with a token hash, so it works in
+# any browser (the PKCE code flow needs the same browser it started in).
+# [auth.email.template.confirmation]
+# subject = "Confirm your Career Coach account"
+# content_path = "./supabase/templates/confirmation.html"
 
-[auth.email.template.email_change]
-subject = "Confirm the email for your Career Coach account"
-content_path = "./supabase/templates/email_change.html"
+# [auth.email.template.recovery]
+# subject = "Reset your Career Coach password"
+# content_path = "./supabase/templates/recovery.html"
+
+# A guest saving their history: confirming lands on "choose a password".
+# [auth.email.template.email_change]
+# subject = "Confirm the email for your Career Coach account"
+# content_path = "./supabase/templates/email_change.html"
 
 # Uncomment to customize email template
 # [auth.email.template.invite]
@@ -312,8 +321,8 @@ max_enrolled_factors = 10
 
 # Control MFA via App Authenticator (TOTP)
 [auth.mfa.totp]
-enroll_enabled = false
-verify_enabled = false
+enroll_enabled = true
+verify_enabled = true
 
 # Configure MFA via Phone Messaging
 [auth.mfa.phone]
@@ -346,8 +355,7 @@ skip_nonce_check = false
 # If enabled, it will allow the user to successfully authenticate when the provider does not return an email address.
 email_optional = false
 
-# Google OAuth for local development. Disabled unless you export the client ID
-# and secret below; the hosted project is configured in the dashboard.
+# Not used: the app signs in with email + password only.
 [auth.external.google]
 enabled = false
 client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
