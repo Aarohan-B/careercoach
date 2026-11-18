@@ -39,22 +39,20 @@ export type ServerSupabase = Awaited<ReturnType<typeof createClient>>;
 export type AuthedUser = {
   supabase: ServerSupabase;
   userId: string;
-  isAnonymous: boolean;
 };
 
 /**
  * The verified caller, or null. `getClaims()` checks the JWT signature (locally
  * against the project's JWKS with asymmetric keys, otherwise via the Auth
  * server), so unlike `getSession()` it cannot be fooled by a forged cookie.
+ *
+ * Only real accounts count: the app requires sign-in, so a leftover anonymous
+ * (guest) session from before is treated as signed out.
  */
 export async function getAuthedUser(): Promise<AuthedUser | null> {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getClaims();
   const sub = data?.claims?.sub;
-  if (error || !sub) return null;
-  return {
-    supabase,
-    userId: sub,
-    isAnonymous: data.claims.is_anonymous === true,
-  };
+  if (error || !sub || data.claims.is_anonymous === true) return null;
+  return { supabase, userId: sub };
 }

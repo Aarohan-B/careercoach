@@ -1,8 +1,8 @@
 import { getAuthedUser } from "@/lib/supabase/server";
 
 /**
- * Gate for the routes that spend OpenAI money. Requires a verified Supabase
- * session (guests have an anonymous one) and applies a per-user sliding-window
+ * Gate for the routes that spend OpenAI money. Requires a verified, signed-in
+ * Supabase account and applies a per-user sliding-window
  * limit recorded in Postgres under the caller's own RLS.
  *
  * Returns a Response to send back when the request is refused, or null to let
@@ -24,7 +24,7 @@ export async function guardPaidRoute(
   const user = await getAuthedUser();
   if (!user) {
     return Response.json(
-      { error: "Your session has expired. Refresh the page to continue." },
+      { error: "You're signed out. Sign in again to continue." },
       { status: 401 }
     );
   }

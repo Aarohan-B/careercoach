@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { LocalDate } from "@/components/local-date";
 import { ScoreTrend } from "@/components/score-trend";
 import {
@@ -46,19 +47,8 @@ function StatusBadge({ s }: { s: SessionSummary }) {
 export default async function HistoryPage() {
   const user = await getAuthedUser();
 
-  if (!user) {
-    return (
-      <EmptyState
-        title={
-          <>
-            No <span className="mark">history</span> yet
-          </>
-        }
-        body="Your interviews are saved as you go. Start one, or sign in to see the ones you've already done."
-        showSignIn
-      />
-    );
-  }
+  // proxy.ts redirects signed-out visitors first; this is the real check.
+  if (!user) redirect("/login?next=/history");
 
   let sessions: SessionSummary[];
   let trend;
@@ -92,7 +82,6 @@ export default async function HistoryPage() {
           </>
         }
         body="Every interview you do is saved here as you go, with its grade, rubric and answer-by-answer breakdown."
-        showSignIn={user.isAnonymous}
       />
     );
   }
@@ -111,15 +100,6 @@ export default async function HistoryPage() {
           <h1 className="text-[34px] leading-[1.05] font-bold tracking-tight sm:text-[44px]">
             Every <span className="mark">interview</span>, kept
           </h1>
-          {user.isAnonymous && (
-            <p className="mt-3 max-w-md text-sm leading-relaxed text-[var(--muted)]">
-              You&rsquo;re a guest, so this history lives on this browser.{" "}
-              <Link href="/login" className="font-bold text-ink underline underline-offset-2">
-                Save it to an account
-              </Link>{" "}
-              to keep it anywhere.
-            </p>
-          )}
         </div>
         <div className="grid grid-cols-2 gap-4 sm:w-[300px]">
           {[
@@ -175,15 +155,7 @@ export default async function HistoryPage() {
   );
 }
 
-function EmptyState({
-  title,
-  body,
-  showSignIn = false,
-}: {
-  title: React.ReactNode;
-  body: string;
-  showSignIn?: boolean;
-}) {
+function EmptyState({ title, body }: { title: React.ReactNode; body: string }) {
   return (
     <div className="rise my-auto flex max-w-xl flex-col gap-6">
       <h1 className="text-[34px] leading-[1.05] font-bold tracking-tight sm:text-[44px]">
@@ -194,11 +166,6 @@ function EmptyState({
         <Link href="/" className="btn btn-dark px-7 py-4 text-[15px]">
           Start an interview
         </Link>
-        {showSignIn && (
-          <Link href="/login" className="btn btn-white px-7 py-4 text-[15px]">
-            Sign in
-          </Link>
-        )}
       </div>
     </div>
   );

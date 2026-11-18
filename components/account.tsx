@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
-import { resetSessionCache } from "@/lib/supabase/guest";
+import { resetSessionCache } from "@/lib/supabase/session";
 
 const pillBase =
   "rounded-full border border-ink px-3 py-1 text-[11px] font-bold tracking-wider uppercase transition-colors";
@@ -37,26 +37,21 @@ export function AccountBar({ showHistory = true }: { showHistory?: boolean }) {
   // Nothing until the session is known, so the row never flickers.
   if (user === undefined) return <div className="h-[26px]" aria-hidden />;
 
-  const isGuest = !user || user.is_anonymous;
+  // Signed out (or a leftover guest session): the proxy normally redirects
+  // before this renders, so this only shows if the session lapses mid-page.
+  const signedIn = user && !user.is_anonymous;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {showHistory && user && (
+      {showHistory && signedIn && (
         <Link href="/history" className={pill}>
           History
         </Link>
       )}
-      {isGuest ? (
-        <>
-          {user && (
-            <span className="label" title="Your history is kept on this browser until you save it to an account.">
-              Guest
-            </span>
-          )}
-          <Link href="/login" className={pillLime}>
-            {user ? "Save history" : "Sign in"}
-          </Link>
-        </>
+      {!signedIn ? (
+        <Link href="/login" className={pillLime}>
+          Sign in
+        </Link>
       ) : (
         <>
           <span

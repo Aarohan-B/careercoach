@@ -34,6 +34,23 @@ Branch: `supabase-integration`.
   logged in** (no access token), so no `link` / `db push` / remote type
   generation from here.
 
+## Sign-in required (2026-11-18)
+
+The app now requires an account; guest (anonymous) use is switched off.
+
+- `proxy.ts` redirects every page request without a signed-in, non-anonymous
+  session to `/login?next=…`. Public: `/login` and `/auth/*`. `/api/*` is not
+  redirected; those routes answer 401 themselves. With the Supabase env vars
+  missing the proxy returns 503 (fail closed).
+- `getAuthedUser()` treats an anonymous session as signed out, so pages, API
+  routes and Server Functions all reject leftover guest sessions.
+- Hosted auth config: anonymous sign-ins and manual linking **off**;
+  `site_url` = `https://careercoach-taupe.vercel.app`; redirect URLs include
+  production, Vercel previews (`https://careercoach-*-aarohan2.vercel.app/**`)
+  and localhost.
+- The guest-related rows in the tables below describe the earlier design; any
+  guest data already saved stays in the database, unreachable from the app.
+
 ## Decisions
 
 | Topic | Decision |

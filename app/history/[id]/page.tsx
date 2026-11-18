@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { LocalDate } from "@/components/local-date";
 import { InterviewReport, pad } from "@/components/report";
 import { getSessionDetail } from "@/lib/db/interviews";
@@ -19,8 +19,8 @@ export default async function SessionPage({ params }: PageProps<"/history/[id]">
   if (!UUID.test(id)) notFound();
 
   const user = await getAuthedUser();
+  if (!user) redirect(`/login?next=/history/${id}`);
   // RLS makes another user's session indistinguishable from a missing one.
-  if (!user) notFound();
   const detail = await getSessionDetail(user.supabase, user.userId, id);
   if (!detail) notFound();
 

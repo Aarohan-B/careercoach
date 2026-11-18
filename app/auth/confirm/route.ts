@@ -16,8 +16,8 @@ const OTP_TYPES: EmailOtpType[] = [
 /**
  * Where every auth link and redirect lands:
  *  - `?code=`        PKCE code exchange: what the default email templates
- *                    produce (sign-up confirmation, a guest confirming their
- *                    email, password reset). Same browser only.
+ *                    produce (sign-up confirmation, password reset). Same
+ *                    browser only.
  *  - `?token_hash=`  The same emails with the token-hash templates in
  *                    supabase/templates (need custom SMTP); any browser.
  *  - `?error=`       Auth errors, e.g. an expired or already-used link.

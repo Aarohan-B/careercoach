@@ -13,13 +13,13 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const params = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const error = one(params.error);
-  const next = safeNextPath(one(params.next), "/history");
-  // Where a confirmed guest email, a reset link, or "Change password" lands.
+  const next = safeNextPath(one(params.next), "/");
+  // Where a password-reset link or "Change password" lands.
   const setPassword = one(params.set) === "password";
 
   const user = await getAuthedUser();
   let email: string | null = null;
-  if (user && !user.isAnonymous) {
+  if (user) {
     const { data } = await user.supabase.auth.getUser();
     email = data.user?.email ?? null;
   }
@@ -42,7 +42,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
             </p>
           )}
           <LoginForm
-            state={!user ? "signed-out" : user.isAnonymous ? "guest" : "member"}
+            state={user ? "member" : "signed-out"}
             email={email}
             next={next}
             setPassword={setPassword}

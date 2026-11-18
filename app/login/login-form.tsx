@@ -4,22 +4,18 @@ import Link from "next/link";
 import { useState } from "react";
 import { getCaptchaToken } from "@/lib/supabase/captcha";
 import { createClient } from "@/lib/supabase/client";
-import { resetSessionCache } from "@/lib/supabase/guest";
+import { resetSessionCache } from "@/lib/supabase/session";
 
-type State = "signed-out" | "guest" | "member";
+type State = "signed-out" | "member";
 
 /**
- * - `save`     a guest keeps their history by adding an email to the anonymous
- *              user they already are (same auth.uid(), so nothing moves). The
- *              password comes after the email is confirmed: Supabase only lets
- *              a guest set one once the email is verified.
+ * The app requires an account, so this is the front door:
  * - `sign-in`  email + password.
- * - `sign-up`  a new account (signed-out visitors only; a guest saves instead).
+ * - `sign-up`  a new account; the email must be confirmed before signing in.
  * - `forgot`   emails a reset link that lands on `set-password`.
- * - `set-password` after a guest confirms their email, after a reset link, or
- *              when a member changes their password.
+ * - `set-password` after a reset link, or when a member changes their password.
  */
-type Mode = "save" | "sign-in" | "sign-up" | "forgot" | "set-password";
+type Mode = "sign-in" | "sign-up" | "forgot" | "set-password";
 
 const PASSWORD_HINT = "At least 8 characters, with letters and numbers.";
 
@@ -35,7 +31,7 @@ export function LoginForm({
   setPassword: boolean;
 }) {
   const [mode, setMode] = useState<Mode>(
-    state === "member" && setPassword ? "set-password" : state === "guest" ? "save" : "sign-in"
+    state === "member" && setPassword ? "set-password" : "sign-in"
   );
   const [email, setEmail] = useState("");
   const [password, setPasswordValue] = useState("");
@@ -60,15 +56,7 @@ export function LoginForm({
     setError("");
     const supabase = createClient();
     try {
-      if (mode === "save") {
-        // Links the email to the current anonymous user once they confirm it.
-        const { error } = await supabase.auth.updateUser(
-          { email: address },
-          { emailRedirectTo: callback("/login?set=password") }
-        );
-        if (error) throw error;
-        setSentTo(address);
-      } else if (mode === "sign-in") {
+      if (mode === "sign-in") {
         const { error } = await supabase.auth.signInWithPassword({
           email: address,
           password,
@@ -111,9 +99,7 @@ export function LoginForm({
     } catch (err) {
       const message = err instanceof Error ? err.message : "Something went wrong.";
       setError(
-        mode === "save" && /already|registered|exists/i.test(message)
-          ? "That email already has an account. Sign in to it instead (your guest history stays on this guest account)."
-          : /invalid login credentials/i.test(message)
+        /invalid login credentials/i.test(message)
             ? "That email and password don't match."
             : /email not confirmed/i.test(message)
               ? "Confirm your email first — open the link we sent when you signed up."
@@ -178,9 +164,7 @@ export function LoginForm({
           Check your <span className="mark">inbox</span>
         </h1>
         <p className="text-[15px] leading-relaxed text-[var(--muted)]">
-          {mode === "save"
-            ? `We sent a confirmation link to ${sentTo}. Open it in this browser, then choose a password — your guest history becomes part of that account.`
-            : mode === "forgot"
+          {mode === "forgot"
               ? `If ${sentTo} has an account, we sent it a link to choose a new password. Open it in this browser.`
               : `We sent a confirmation link to ${sentTo}. Open it in this browser to finish creating your account.`}
         </p>
@@ -192,25 +176,13 @@ export function LoginForm({
   }
 
   const copy: Record<Mode, { title: React.ReactNode; body: string; submit: string }> = {
-    save: {
-      title: (
-        <>
-          Save your <span className="mark">history</span>
-        </>
-      ),
-      body: "You're practising as a guest. Add your email to keep your interviews on any device — you'll choose a password once it's confirmed. Nothing you've done so far is lost.",
-      submit: "Save",
-    },
     "sign-in": {
       title: (
         <>
           Sign <span className="mark">in</span>
         </>
       ),
-      body:
-        state === "guest"
-          ? "Signing in to another account leaves this guest's history on this guest account."
-          : "Welcome back. Your interviews are waiting.",
+      body: "Sign in to practise interviews and keep every report, grade and rubric score.",
       submit: "Sign in",
     },
     "sign-up": {
@@ -303,29 +275,14 @@ export function LoginForm({
             <button onClick={() => go("forgot")} className="label text-left hover:text-ink">
               Forgot your password?
             </button>
-            {state === "signed-out" && (
-              <button onClick={() => go("sign-up")} className="label text-left hover:text-ink">
-                New here? Create an account
-              </button>
-            )}
+            <button onClick={() => go("sign-up")} className="label text-left hover:text-ink">
+              New here? Create an account
+            </button>
           </>
         )}
         {(mode === "sign-up" || mode === "forgot") && (
           <button onClick={() => go("sign-in")} className="label text-left hover:text-ink">
             &larr; Back to sign in
-          </button>
-        )}
-        {state === "guest" && mode === "save" && (
-          <button
-            onClick={() => go("sign-in")}
-            className="label text-left leading-relaxed hover:text-ink"
-          >
-            Already have an account? Sign in instead — this guest&rsquo;s history stays here
-          </button>
-        )}
-        {state === "guest" && mode === "sign-in" && (
-          <button onClick={() => go("save")} className="label text-left hover:text-ink">
-            &larr; Save this guest&rsquo;s history instead
           </button>
         )}
         {state === "member" && mode === "set-password" && (

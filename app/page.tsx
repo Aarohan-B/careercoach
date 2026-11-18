@@ -28,7 +28,7 @@ import {
   type Mode,
 } from "@/lib/modes";
 import { MAX_SCORE, totalScore } from "@/lib/rubric";
-import { ensureSession } from "@/lib/supabase/guest";
+import { ensureSession } from "@/lib/supabase/session";
 
 type Probe = ProbeRef;
 type Stage = "setup" | "interview" | "complete";
@@ -185,7 +185,7 @@ export default function Home() {
     setProbe(null);
     setProbeDepth(0);
 
-    // The API routes need a session; a first-time visitor becomes a guest.
+    // The API routes need a signed-in account.
     const auth = await ensureSession();
     if (!auth.ok) {
       setError(auth.error);
@@ -464,7 +464,7 @@ export default function Home() {
     }
   }
 
-  // Sign the visitor in (as a guest if need be) while the splash is up, then
+  // Confirm the session while the splash is up, then
   // look for an interview they left part-way through.
   useEffect(() => {
     let cancelled = false;
