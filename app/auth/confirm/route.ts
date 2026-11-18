@@ -15,12 +15,12 @@ const OTP_TYPES: EmailOtpType[] = [
 
 /**
  * Where every auth link and redirect lands:
- *  - `?code=`        PKCE code exchange: Google sign-in, Google linking for a
- *                    guest, and magic links sent with the default template.
- *  - `?token_hash=`  Magic link / email change with the token-hash template
- *                    (supabase/templates), which works in any browser.
- *  - `?error=`       Provider or Auth errors, e.g. a Google account that is
- *                    already linked to another user.
+ *  - `?code=`        PKCE code exchange: what the default email templates
+ *                    produce (sign-up confirmation, a guest confirming their
+ *                    email, password reset). Same browser only.
+ *  - `?token_hash=`  The same emails with the token-hash templates in
+ *                    supabase/templates (need custom SMTP); any browser.
+ *  - `?error=`       Auth errors, e.g. an expired or already-used link.
  */
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;

@@ -40,15 +40,16 @@ Branch: `supabase-integration`.
 |---|---|
 | Persistence timing | Session row created once the first question is known; each turn upserted after `/api/respond` succeeds; session completed with report + dimension rows. `/api/respond` contract unchanged. |
 | Where writes run | Server Functions (`app/actions/interview.ts`) using the cookie-bound server client under RLS. No service-role key. |
-| Guests | Supabase anonymous sign-in, started **in the browser** on first load (not in `proxy.ts`, so crawlers never mint users). Upgrade by `updateUser({ email })` or `linkIdentity({ provider: 'google' })`: same `auth.uid()`, nothing to migrate. |
+| Guests | Supabase anonymous sign-in, started **in the browser** on first load (not in `proxy.ts`, so crawlers never mint users). Upgrade by `updateUser({ email })`, then `updateUser({ password })` once the email is confirmed (Supabase requires that order for anonymous users): same `auth.uid()`, nothing to migrate. |
 | API protection | `/api/start` and `/api/respond` return **401** without a `getClaims()`-verified session, **429** above a per-user hourly limit (default 60 calls, `API_RATE_LIMIT_PER_HOUR`). The limiter fails open and logs if the DB is unreachable. |
 | Rate limiting | Postgres table `api_usage` + `record_api_call()` (security invoker). Users can insert/read only their own rows and cannot delete them. |
 | One live interview | Partial unique index: at most one `in_progress` session per user. Starting a new interview abandons the old one. |
 | Stale sessions | An `in_progress` session untouched for 14 days is marked `abandoned` instead of being offered for resume. |
 | Policy role | All policies `to authenticated` with `(select auth.uid())` ownership. Guests and full accounts are treated identically. The `anon` role (no session) has no grants or policies. |
 | Audio | Never stored (unchanged). Transcripts are stored. |
-| CAPTCHA | Optional Turnstile token for `signInAnonymously`/`signInWithOtp` when `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is set (loaded from Cloudflare's script, no npm dependency). |
-| Email links | Templates in `supabase/templates/` link to `/auth/confirm?token_hash=…` (works in any browser). The confirm route also handles PKCE `?code=` so the default hosted template works too (same-browser only). |
+| Sign-in method | **Email + password only** (no magic link, no Google). Sign in, create account (email confirmation on), forgot password, and choose/change password, all on `/login`. Passwords: 8+ characters with letters and digits. |
+| CAPTCHA | Optional Turnstile token for `signInAnonymously`, `signInWithPassword`, `signUp` and `resetPasswordForEmail` when `NEXT_PUBLIC_TURNSTILE_SITE_KEY` is set (loaded from Cloudflare's script, no npm dependency). |
+| Email links | The hosted project uses Supabase's **default** templates: their links finish at `/auth/confirm?code=…` (PKCE, so they must be opened in the same browser). Token-hash templates that work in any browser are in `supabase/templates/` but commented out in `config.toml`: the free tier rejects custom templates without custom SMTP. |
 | Types | `lib/supabase/database.types.ts` is hand-written in the generator's exact shape because no database was reachable. Regenerate with `npm run gen:types` once linked. |
 
 ## Schema (`supabase/migrations/`)
@@ -59,7 +60,6 @@ Branch: `supabase-integration`.
   created by `private.handle_new_user()` on `auth.users` insert. That function is
   `security definer`, `set search_path = ''`, fully qualified, in the unexposed
   `private` schema with EXECUTE revoked, and works for anonymous users (null name).
-  It also fills a missing name when a guest later links Google.
 - `interview_sessions`: setup choices (`mode` CHECK on the 5 modes, `occupation`,
   `total_questions`, `total_takes`, `question_source`, `own_question`), `status`
   (`in_progress|completed|abandoned`), resume state (`current_question`,
@@ -104,7 +104,7 @@ lib/supabase/captcha.ts        optional Turnstile token
 lib/api-guard.ts               401 / 429 for the paid routes
 lib/db/interviews.ts           typed data access + input coercion (untrusted client data)
 app/actions/interview.ts       Server Functions: start / record answer / resume / abandon / delete
-app/login, app/auth/confirm    magic link, Google, guest upgrade, code + token-hash confirm
+app/login, app/auth/confirm    email + password, guest upgrade, reset, code + token-hash confirm
 components/report.tsx          report UI extracted from page.tsx (behavior-preserving)
 app/history, app/history/[id]  list + trend (inline SVG), full report, delete
 ```
@@ -138,10 +138,28 @@ Postgres code and message (no transcripts or emails). Edge cases:
   routes return 401; `/auth/confirm` rejects bad links and ignores `//evil.com`
   in `next`; pages render; no secret appears in client bundles or git history.
 
+## Hosted project state (2026-11-18)
+
+Applied with the CLI (`link`, `db push`, `config push` after `config diff`):
+
+- Both migrations applied; `database.types.ts` regenerated from the live schema
+  (identical tables/functions to the hand-written version).
+- Auth config pushed: anonymous sign-ins on, manual linking on, redirect URLs
+  `http://localhost:3000/**` and `http://127.0.0.1:3000/**`, minimum password
+  length 8 with letters + digits. `config.toml` was aligned with the remote for
+  everything else (email confirmations stay on, OTP length 8, 60s email
+  frequency, TOTP MFA on, pooler sizes, vector storage off), so `config diff`
+  now reports zero differences.
+- Checked against it in the browser: guest sign-in, `/api/start` and
+  `/api/respond`, turn saving, resume after reload, `/history`, and the
+  wrong-password error on `/login`.
+
 ## Follow-ups
 
-- Apply migrations to the hosted project, then `npm run gen:types` and
-  `npm run test:db` locally with Docker.
+- Custom SMTP, then uncomment the templates in `config.toml` and `config push`
+  (the built-in sender is rate-limited and only for testing).
+- Production URL in `site_url` / `additional_redirect_urls` when deployed.
+- `npm run test:db` locally with Docker.
 - Account deletion (needs the Auth admin API, i.e. a server-side secret key or
   an Edge Function; deliberately not added).
 - `api_usage` retention (e.g. a `pg_cron` job deleting rows older than a day).

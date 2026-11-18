@@ -2,8 +2,9 @@
  * Optional Cloudflare Turnstile token for Supabase Auth calls.
  *
  * When CAPTCHA protection is switched on in the Supabase dashboard, every
- * sign-in call (anonymous, magic link, OAuth start) must carry a token. Set
- * NEXT_PUBLIC_TURNSTILE_SITE_KEY to the same site's key and this fetches one;
+ * sign-in call (anonymous, password sign-in and sign-up, password reset) must
+ * carry a token. Set NEXT_PUBLIC_TURNSTILE_SITE_KEY to the same site's key and
+ * this fetches one;
  * leave it unset and it returns undefined, which is what Supabase expects with
  * CAPTCHA off. Loaded from Cloudflare's script, so no npm dependency.
  */

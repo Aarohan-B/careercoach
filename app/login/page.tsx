@@ -14,6 +14,8 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const error = one(params.error);
   const next = safeNextPath(one(params.next), "/history");
+  // Where a confirmed guest email, a reset link, or "Change password" lands.
+  const setPassword = one(params.set) === "password";
 
   const user = await getAuthedUser();
   let email: string | null = null;
@@ -43,6 +45,7 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
             state={!user ? "signed-out" : user.isAnonymous ? "guest" : "member"}
             email={email}
             next={next}
+            setPassword={setPassword}
           />
         </main>
 

@@ -5,7 +5,7 @@ import { createClient } from "./client";
  * Makes sure the browser has a Supabase session before the app calls an API
  * that needs one. A visitor with no session is signed in anonymously: a real
  * auth.uid() with no PII, so RLS and persistence work exactly as they do for a
- * full account, and the guest can link an email or Google later.
+ * full account, and the guest can add an email and password later.
  *
  * Done in the browser rather than in proxy.ts on purpose: crawlers and link
  * previewers never run it, so they never mint throwaway users.
