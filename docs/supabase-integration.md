@@ -51,6 +51,22 @@ The app now requires an account; guest (anonymous) use is switched off.
 - The guest-related rows in the tables below describe the earlier design; any
   guest data already saved stays in the database, unreachable from the app.
 
+## Email and sign-in flow (2026-11-25)
+
+- Auth email goes through **Resend SMTP** (`smtp.resend.com:465`, sender
+  `no-reply@trycareercoach.com`). The API key lives in `supabase/.env`
+  (`RESEND_API_KEY`, git-ignored) and is sent as a secret by `config push`.
+- `site_url` is `https://www.trycareercoach.com`, so every email link points
+  there. Branded token-hash templates are live (`supabase/templates/`).
+- Sign-up shows "check your inbox" and waits. The email link opens
+  `/auth/confirm` → `/auth/confirmed`, which tells the waiting tab over a
+  `BroadcastChannel` (`lib/auth-channel.ts`); that tab signs in and continues,
+  and the link's tab closes itself after a 4s countdown. With no waiting tab
+  (another browser or device) it continues into the app instead.
+- A failed sign-in shows a "create an account / reset password" prompt.
+  Supabase gives the same error for an unknown email and a wrong password (no
+  account enumeration), so the prompt offers both.
+
 ## Decisions
 
 | Topic | Decision |

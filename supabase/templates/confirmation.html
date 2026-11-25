@@ -1,4 +1,44 @@
-<h2>Confirm your email</h2>
-<p>Confirm {{ .Email }} to finish creating your Career Coach account.</p>
-<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/history">Confirm email</a></p>
-<p>If you didn't sign up, you can ignore this email.</p>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<title>Confirm your Career Coach account</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+</head>
+<body style="margin:0;padding:0;background:#f3f3f3;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#f3f3f3;">One click and you're ready to start practising.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f3f3;">
+<tr><td align="center" style="padding:40px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;font-family:'Space Grotesk',Arial,Helvetica,sans-serif;color:#191a23;">
+
+<tr><td style="padding:0 4px 20px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td style="padding-right:12px;"><img src="{{ .SiteURL }}/apple-icon.png" width="40" height="40" alt="" style="display:block;border:0;border-radius:10px;"></td>
+<td><div style="font-size:17px;font-weight:700;letter-spacing:-0.01em;line-height:1.2;">Career Coach</div>
+<div style="font-size:10px;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;color:#76777c;">Interview Simulator</div></td>
+</tr></table>
+</td></tr>
+
+<tr><td style="background:#ffffff;border:1px solid #191a23;border-bottom:5px solid #191a23;border-radius:28px;padding:40px 36px;">
+<h1 style="margin:0 0 16px;font-size:30px;line-height:1.15;font-weight:700;letter-spacing:-0.02em;">Confirm your <span style="background:#b9ff66;border-radius:6px;padding:0 5px;">email</span></h1>
+<p style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#3d3e46;">Welcome to Career Coach! Confirm <strong style="color:#191a23;">{{ .Email }}</strong> to finish creating your account.</p><p style="margin:0 0 14px;font-size:16px;line-height:1.6;color:#3d3e46;">Then head back to the tab you signed up in: it carries on by itself.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 8px;"><tr>
+<td style="background:#b9ff66;border:1px solid #191a23;border-bottom:4px solid #191a23;border-radius:14px;">
+<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/" style="display:inline-block;padding:15px 30px;font-size:16px;font-weight:700;color:#191a23;text-decoration:none;">Confirm my email &rarr;</a>
+</td></tr></table>
+<p style="margin:24px 0 0;padding-top:20px;border-top:1px solid #e4e4e6;font-size:13px;line-height:1.6;color:#76777c;">This link works once. If you didn't create a Career Coach account, you can safely ignore this email.</p>
+<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#9a9ba0;word-break:break-all;">Button not working? Paste this into your browser:<br><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/" style="color:#191a23;">{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/</a></p>
+</td></tr>
+
+<tr><td align="center" style="padding:24px 8px 0;font-size:12px;line-height:1.6;color:#9a9ba0;">
+Career Coach &middot; Practise job interviews with an AI hiring manager<br>
+<a href="{{ .SiteURL }}" style="color:#9a9ba0;">trycareercoach.com</a>
+</td></tr>
+
+</table>
+</td></tr>
+</table>
+</body>
+</html>
