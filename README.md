@@ -137,3 +137,7 @@ Both API routes require a signed-in user and are rate-limited per user, because 
 ## Deployment
 
 The app is deployed on Vercel. Set the same environment variables from step 2 in the Vercel project settings. Make sure your production URL is in Supabase Auth's redirect URLs (`additional_redirect_urls` in `supabase/config.toml`).
+
+## License
+
+[MIT](LICENSE) © 2026 Aarohan Bhattacharyya
